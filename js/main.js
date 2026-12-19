@@ -24,15 +24,23 @@ const WEAPONS = [
   { id:'bat', name:'BAT', icon:'🏏', mag:Infinity, damage:30, rate:0.55, auto:false, pellets:1, spread:0, range:3.0, melee:true },
 ];
 const defaultAmmo = () => ({ pistol:{mag:12,reserve:60}, smg:{mag:32,reserve:96}, rifle:{mag:30,reserve:90} });
+const num = (v, d, lo, hi) => Number.isFinite(+v) ? clamp(+v, lo, hi) : d;
 const G = {
-  started: false, money: save.money ?? 2500, health: 100, wanted: 0, bust: 0,
-  weapon: save.weapon ?? 1, ammoState: Object.assign(defaultAmmo(), save.ammoState || {}),
-  jobsDone: save.jobsDone ?? 0, houses: save.houses || [], home: save.home ?? null,
-  ownedCars: save.ownedCars || [],
-  mission: null, quality: save.quality ?? 0, minutes: 10 * 60 + 20, dayCycle: true,
+  started: false, money: num(save.money, 2500, 0, 1e7), health: 100, wanted: 0, bust: 0,
+  weapon: Math.floor(num(save.weapon, 1, 0, WEAPONS.length - 1)),
+  ammoState: Object.assign(defaultAmmo(), (save.ammoState && typeof save.ammoState === 'object') ? save.ammoState : {}),
+  jobsDone: Math.floor(num(save.jobsDone, 0, 0, 1e6)),
+  houses: Array.isArray(save.houses) ? save.houses.filter(h => Number.isInteger(h)) : [],
+  home: Number.isInteger(save.home) ? save.home : null,
+  ownedCars: Array.isArray(save.ownedCars) ? save.ownedCars.filter(c => typeof c === 'string') : [],
+  mission: null, quality: Math.floor(num(save.quality, 0, 0, 2)), minutes: 10 * 60, dayCycle: true,
   dead: false, crimeCooldown: 0, lastCrimeAt: -99, elapsed: 0, robbery: null,
 };
-if (save.ammo != null && !save.ammoState) { G.ammoState.pistol.mag = save.ammo; G.ammoState.pistol.reserve = save.reserve ?? 48; }
+for (const id of ['pistol', 'smg', 'rifle']) {
+  const a = G.ammoState[id] || (G.ammoState[id] = defaultAmmo()[id]);
+  a.mag = Math.floor(num(a.mag, 12, 0, 999)); a.reserve = Math.floor(num(a.reserve, 60, 0, 9999));
+}
+if (save.ammo != null && !save.ammoState) { G.ammoState.pistol.mag = Math.floor(num(save.ammo, 12, 0, 999)); G.ammoState.pistol.reserve = Math.floor(num(save.reserve, 48, 0, 9999)); }
 const curWeapon = () => WEAPONS[G.weapon];
 const curAmmo = () => G.ammoState[curWeapon().id] || { mag: Infinity, reserve: Infinity };
 function persist() {
@@ -501,6 +509,10 @@ for (const [txt, x, z, rot, bg, fg] of [
   sign.position.set(x, 12.6, z); sign.rotation.y = rot; scene.add(sign);
 }
 
+// character palettes must exist before property builders spawn clerks (TDZ crash killed the module)
+const skinTones = [0xc98d64, 0x8a5a3b, 0xf0c8a0, 0x6e4530, 0xe0aa7e];
+const shirtCols = [0xff4fa3, 0x19b8d6, 0xffc53d, 0x2ecc71, 0xf2f2f2, 0xff6b4a, 0x7c4dff];
+
 // ---------- properties: houses, stores, bank, dealership (oceanfront strip x~129) ----------
 const HOUSES = [], STORES = [];
 const DEALER = { x: 129, z: 108, door: new THREE.Vector3(113, 0, 108) };
@@ -593,8 +605,6 @@ buildStore(129, -78, 'LIQUOR & SNACKS', [600, 1100], 3, 4.5, '#2b0d2b', '#ff7ac0
 }
 
 // ---------- character ----------
-const skinTones = [0xc98d64, 0x8a5a3b, 0xf0c8a0, 0x6e4530, 0xe0aa7e];
-const shirtCols = [0xff4fa3, 0x19b8d6, 0xffc53d, 0x2ecc71, 0xf2f2f2, 0xff6b4a, 0x7c4dff];
 function buildCharacter(shirtColor, skinColor) {
   const g = new THREE.Group();
   const skin = mat(skinColor ?? pick(skinTones), 0.72), shirt = mat(shirtColor ?? pick(shirtCols), 0.82);
@@ -662,7 +672,7 @@ function buildGunModel(id) {
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return { group: g, slide, muzzle, flash };
 }
-let playerGun = null, gunKick = 0, slideAnim = 0;
+let playerGun = null, gunKick = 0, slideAnim = 0, aiming = false; // aiming declared early: equipWeaponVisual() runs at load
 function equipWeaponVisual() {
   if (playerGun) player.gun.remove(playerGun.group);
   const w = curWeapon();
@@ -1004,7 +1014,7 @@ function commitCrime(stars, label) {
 // ---------- input (steering fix: no stuck keys, no context menu) ----------
 const keys = {};
 let camYaw = Math.PI, camPitch = 0.34, camDist = 11;
-let dragging = false, dragMoved = 0, lastX = 0, lastY = 0, aiming = false;
+let dragging = false, dragMoved = 0, lastX = 0, lastY = 0;
 const touchAxis = { x: 0, y: 0 };
 function clearKeys() { for (const k in keys) keys[k] = false; dragging = false; aiming = false; touchAxis.x = touchAxis.y = 0; }
 addEventListener('contextmenu', e => e.preventDefault());           // right-click camera, no Windows menu
@@ -1057,11 +1067,19 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
-$('overlay').addEventListener('click', () => {
-  G.started = true; $('overlay').style.display = 'none';
-  AudioSys.init(); clearKeys(); refreshHUD();
-  toast('Welcome to Vice Bay', 2000);
-});
+let startedOnce = false;
+function startGame() {
+  if (startedOnce) return; startedOnce = true;
+  G.started = true;
+  $('overlay').style.display = 'none';
+  try { clearKeys(); } catch { /* noop */ }
+  try { AudioSys.init(); } catch { /* audio must never block starting */ }
+  try { refreshHUD(); toast('Welcome to Vice Bay', 2000); } catch { /* noop */ }
+}
+$('overlay').addEventListener('pointerdown', startGame);
+$('overlay').addEventListener('click', startGame);
+$('play').addEventListener('pointerdown', e => { e.stopPropagation(); startGame(); });
+$('play').addEventListener('click', e => { e.stopPropagation(); startGame(); });
 function cycleQuality() {
   G.quality = (G.quality + 1) % 3; applyQuality(); persist();
   toast('Quality: ' + ['HIGH', 'MEDIUM', 'LOW'][G.quality], 1300);
@@ -1971,8 +1989,17 @@ function drawMinimap() {
 // ---------- main loop ----------
 const clock = new THREE.Clock();
 let mmTimer = 0, hudTimer = 0;
+let frameErrorShown = false;
 function animate() {
   requestAnimationFrame(animate);
+  try { frame(); } catch (err) {
+    console.error(err);
+    if (!frameErrorShown) { frameErrorShown = true;
+      if (window.__gtaShowError) window.__gtaShowError('Game error: ' + (err && err.message || err)); }
+    try { renderer.render(scene, camera); } catch { /* keep loop alive */ }
+  }
+}
+function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   G.elapsed += dt;
   const t = G.elapsed;
@@ -1989,7 +2016,7 @@ function animate() {
     tl.lamps[2].emissiveIntensity = cycle >= 6.4 ? 2.4 : 0.12;
   }
   missionMarker.rotation.y = t * 1.4; garageMarker.rotation.y = -t;
-  if (G.dayCycle) G.minutes = (G.minutes + dt * 4) % 1440; // auto cycle: full day/night in ~6 minutes
+  if (G.dayCycle && G.started) G.minutes = (G.minutes + dt * 4) % 1440; // auto cycle: full day/night in ~6 minutes
   updateSky();
 
   if (G.started && !G.dead) {
@@ -2035,4 +2062,7 @@ function animate() {
 player.group.position.copy(player.pos);
 player.group.rotation.y = player.heading;
 camera.position.set(player.pos.x, 5.8, player.pos.z - 10.4);
-applyQuality(); refreshHUD(); drawMinimap(); animate();
+applyQuality(); refreshHUD(); drawMinimap();
+updateSky(); updateCamera(1); renderer.render(scene, camera); // bright city visible behind title
+window.__gtaReady = true;
+animate();
