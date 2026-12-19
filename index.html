@@ -66,6 +66,7 @@
   #menu p{margin:0 0 12px;opacity:.92}
   #menu button{display:flex;justify-content:space-between;gap:12px;width:100%;margin:8px 0;padding:13px 14px;border:0;border-radius:13px;background:#173a56;color:#fff;font-weight:800;font-size:15px;cursor:pointer;text-align:left}
   #menu button:hover{background:#ff4fa3} #menu button:disabled{opacity:.45;cursor:not-allowed}
+  #fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .18s;z-index:8}
   #robWrap{position:absolute;left:50%;top:56%;transform:translateX(-50%);width:300px;display:none;text-align:center;font-weight:900;letter-spacing:2px;text-shadow:0 2px 6px #000}
   #robBar{height:13px;background:rgba(0,0,0,.65);border:2px solid #fff;border-radius:8px;overflow:hidden}#robFill{height:100%;width:0;background:#ffd23f}
   @media(max-width:700px){#hint{display:none}#minimapWrap{width:122px;height:122px;bottom:12px;left:12px}#money{font-size:21px}#healthbar{width:130px}#phone{top:150px;width:205px}#qualityBtn{top:150px}}
@@ -81,7 +82,7 @@
   <button id="qualityBtn">QUALITY: HIGH</button><div id="fps">-- FPS</div>
   <div id="stats"><div id="stars"></div><div id="money">$2,500</div><div id="healthbar"><div id="healthfill"></div></div><div id="clock">VICE BAY · 10:00</div><div id="weapon">PISTOL · 12 / 60</div></div>
   <div id="objective"></div><div id="toast"></div><div id="crosshair">+</div><div id="hitmarker">+</div>
-  <div id="wheel"></div><div id="menu"></div><div id="robWrap">ROBBING… STAY IN THE MARKER<div id="robBar"><div id="robFill"></div></div></div><div id="bustWrap">BUSTED IN…<div id="bustBar"><div id="bustFill"></div></div></div>
+  <div id="wheel"></div><div id="menu"></div><div id="robWrap">💰 GRABBING CASH — STAY AT THE COUNTER <div id="robBar"><div id="robFill"></div></div></div><div id="bustWrap">BUSTED IN…<div id="bustBar"><div id="bustFill"></div></div></div>
   <div id="phone"><h3>📱 JOBS</h3><p id="phoneInfo">Pick a job. Follow the gold marker.</p>
     <button data-job="taxi">🚕 Taxi fare</button><button data-job="delivery">📦 Delivery run</button>
     <button data-job="race">🏁 Checkpoint race</button><button data-job="cancel">✕ Cancel job</button></div>
@@ -93,13 +94,14 @@
     <button class="tbtn" id="btnE">E</button><button class="tbtn" id="btnGas">GAS</button>
     <button class="tbtn" id="btnBrake">BRK</button><button class="tbtn" id="btnPhone">JOB</button></div>
 </div>
+<div id="fade"></div>
 <div id="wasted"><span id="wastedText">WASTED</span></div>
 <div id="overlay"><div id="card">
   <h1>GTA AT HOME</h1><h2>VICE BAY · OPEN WORLD</h2>
   <p>Drive, work jobs, dodge the cops. Traffic, pedestrians, wanted stars, missions, a garage — the whole city is live.</p>
   <p class="keys"><b>WASD</b> move/drive · <b>Shift</b> sprint · <b>E</b> enter/exit car · <b>Space</b> jump / handbrake<br>
   <b>Mouse</b> camera (click captures it, <b>Esc</b> releases) · <b>Scroll</b> zoom · <b>M</b> job phone · <b>F</b> garage/repair<br>
-  <b>Hold Tab</b> weapon wheel · <b>Hold right mouse</b> aim over shoulder · <b>Left click</b> shoot · <b>R</b> reload · <b>F</b> buy / rob / garage<br>Buy houses + supercars, rob stores + the bank (follow map icons) · <b>H</b> horn · <b>O</b> quality · <b>`</b> FPS counter · <b>Enter</b> chat (multiplayer)</p>
+  <b>Hold Tab</b> weapon wheel · <b>Hold right mouse</b> aim over shoulder · <b>Left click</b> shoot · <b>R</b> reload · <b>F</b> buy / rob / garage<br>Buy houses + supercars · <b>F</b> enter stores/bank, aim at the clerk to rob (follow map icons) · <b>H</b> horn · <b>O</b> quality · <b>`</b> FPS counter · <b>Enter</b> chat (multiplayer)</p>
     <p class="keys" style="opacity:.75">Multiplayer: add <b>?server=ws://host:port</b> to the URL (see README).</p>
   <button id="play" type="button">▶ CLICK TO PLAY</button>
 </div></div>

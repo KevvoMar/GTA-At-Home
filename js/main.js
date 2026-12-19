@@ -34,7 +34,7 @@ const G = {
   home: Number.isInteger(save.home) ? save.home : null,
   ownedCars: Array.isArray(save.ownedCars) ? save.ownedCars.filter(c => typeof c === 'string') : [],
   mission: null, quality: Math.floor(num(save.quality, 0, 0, 2)), minutes: 10 * 60, dayCycle: true,
-  dead: false, crimeCooldown: 0, lastCrimeAt: -99, elapsed: 0, robbery: null,
+  dead: false, crimeCooldown: 0, lastCrimeAt: -99, elapsed: 0, robbery: null, inside: null,
 };
 for (const id of ['pistol', 'smg', 'rifle']) {
   const a = G.ammoState[id] || (G.ammoState[id] = defaultAmmo()[id]);
@@ -69,7 +69,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.16;
 renderer.domElement.className = 'webgl';
 document.getElementById('game').appendChild(renderer.domElement);
 
@@ -138,6 +138,10 @@ function noiseOver(g, w, h, n, alpha) {
 }
 const asphaltTex = canvasTex(256, 256, (g, w, h) => {
   g.fillStyle = '#33373d'; g.fillRect(0, 0, w, h); noiseOver(g, w, h, 5200, 0.16);
+  for (let i = 0; i < 12; i++) { // tar patches / repairs / oil stains
+    g.fillStyle = `rgba(${pick(['18,20,24', '52,56,62', '24,26,30'])},${rand(0.25, 0.5)})`;
+    g.beginPath(); g.ellipse(rand(0, w), rand(0, h), rand(18, 60), rand(10, 34), rand(0, 3), 0, 7); g.fill();
+  }
   g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 2;
   for (let i = 0; i < 7; i++) { g.beginPath(); let x = rand(0, w), y = rand(0, h); g.moveTo(x, y);
     for (let j = 0; j < 5; j++) { x += rand(-34, 34); y += rand(-34, 34); g.lineTo(x, y); } g.stroke(); }
@@ -166,8 +170,23 @@ const sandTex = canvasTex(256, 256, (g, w, h) => {
 function facadeTexture(base) {
   return canvasTex(256, 512, (g, w, h) => {
     const grad = g.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, base); grad.addColorStop(1, shade(base, -34));
-    g.fillStyle = grad; g.fillRect(0, 0, w, h); noiseOver(g, w, h, 1500, 0.05);
+    grad.addColorStop(0, shade(base, 14)); grad.addColorStop(0.55, base); grad.addColorStop(1, shade(base, -38));
+    g.fillStyle = grad; g.fillRect(0, 0, w, h); noiseOver(g, w, h, 2200, 0.055);
+    // vertical pilasters + horizontal floor bands = fake depth so walls stop reading flat
+    for (let x = 0; x <= w; x += 36) {
+      g.fillStyle = 'rgba(255,255,255,.20)'; g.fillRect(x - 3, 0, 3, h - 58);
+      g.fillStyle = 'rgba(0,0,0,.20)'; g.fillRect(x, 0, 4, h - 58);
+    }
+    for (let y = 6; y < h - 58; y += 34) {
+      g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(0, y, w, 2);
+      g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(0, y + 2, w, 3);
+    }
+    g.fillStyle = 'rgba(0,0,0,.34)'; g.fillRect(0, 0, w, 9);          // parapet shadow line
+    g.fillStyle = 'rgba(255,255,255,.28)'; g.fillRect(0, 9, w, 3);
+    for (let i = 0; i < 14; i++) { // grime streaks under sills / AC drip lines
+      const gx = rand(0, w); g.fillStyle = `rgba(40,38,32,${rand(0.05, 0.14)})`;
+      g.fillRect(gx, rand(30, h - 160), rand(2, 5), rand(40, 130));
+    }
     // ground floor storefront
     g.fillStyle = 'rgba(18,30,44,0.95)'; g.fillRect(0, h - 58, w, 58);
     for (let x = 8; x < w - 30; x += 42) {
@@ -184,9 +203,16 @@ function facadeTexture(base) {
     g.fillStyle='rgba(255,255,255,.8)';g.fillRect(w/2+7,h-24,3,8);
     for (let y = 14; y < h - 92; y += 34) for (let x = 12; x < w - 24; x += 36) {
       const lit = Math.random() < 0.3;
-      g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(x + 3, y + 4, 24, 26);      // depth shadow
-      g.fillStyle = lit ? pick(['#ffe9a8', '#fff6d8']) : pick(['#22384e', '#2c4a63', '#1a2c3e']);
+      g.fillStyle = 'rgba(245,242,235,.92)'; g.fillRect(x - 3, y - 3, 30, 32); // window frame
+      g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x + 3, y + 4, 24, 26);      // depth shadow
+      g.fillStyle = lit ? pick(['#ffe9a8', '#fff6d8']) : pick(['#22384e', '#2c4a63', '#1a2c3e', '#35566e']);
       g.fillRect(x, y, 24, 26);
+      g.fillStyle = 'rgba(245,242,235,.8)'; g.fillRect(x + 11, y, 2, 26);      // mullion cross
+      g.fillRect(x, y + 12, 24, 2);
+      if (Math.random() < 0.3) { g.fillStyle = pick(['rgba(255,244,220,.75)', 'rgba(190,215,230,.7)']);
+        g.fillRect(x + 1, y + 1, 10, 24); }                                    // curtain / blind
+      if (Math.random() < 0.12) { g.fillStyle = 'rgba(46,110,62,.9)';          // window plants
+        for (let px = 0; px < 4; px++) { g.beginPath(); g.arc(x + 4 + px * 6, y + 24, 4, 0, 7); g.fill(); } }
       const wg = g.createLinearGradient(x, y, x + 24, y + 26);
       wg.addColorStop(0, 'rgba(255,255,255,0.4)'); wg.addColorStop(0.45, 'rgba(255,255,255,0.03)');
       g.fillStyle = wg; g.fillRect(x, y, 24, 26);
@@ -212,7 +238,7 @@ const _matCache = new Map();
 function mat(color, rough = 0.85, metal = 0) { // shared: hundreds of identical materials -> one
   const key = color + '|' + rough + '|' + metal;
   let m = _matCache.get(key);
-  if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }); _matCache.set(key, m); }
+  if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, envMapIntensity: 0.45 }); _matCache.set(key, m); }
   return m;
 }
 const _boxGeoCache = new Map();
@@ -329,9 +355,14 @@ const stoneMat = mat(0x8d8578, 0.95);
 const darkGlassMat = new THREE.MeshStandardMaterial({ color: 0x18384c, roughness: 0.16, metalness: 0.35, envMapIntensity: 1.2 });
 const facadeCols = ['#e8dcc8', '#d9e6ea', '#f2c9b8', '#cfe3d2', '#e6d7f0', '#f5e6b8', '#d7dde8', '#efd9d9', '#f7f0e0', '#cfe8f2'];
 const facades = facadeCols.map(c => { const tex = facadeTexture(c);
-  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, emissive: 0xffdf9a, emissiveMap: tex, emissiveIntensity: 0 }); });
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, envMapIntensity: 0.4, emissive: 0xffdf9a, emissiveMap: tex, emissiveIntensity: 0 }); });
 const roofMat = mat(0x565b62, 1);
 const trimMat = mat(0xf4f1e8, 0.8);
+// de-blockify details are collected and drawn as a handful of InstancedMeshes
+// (balconies/awnings/corner pilasters/roof kit/AO discs) -- detail without draw calls.
+const detailBoxes = [], detailDark = [], detailAwnings = [], cornerPosts = [],
+      roofTanks = [], roofCones = [], aoDiscs = [];
+const awningCols = [0xff4fa3, 0x19b8d6, 0xffb03a, 0x7c4dff, 0x2ecc71];
 for (let bx = -WORLD / 2 + ROAD_STEP; bx < WORLD / 2; bx += ROAD_STEP)
 for (let bz = -WORLD / 2 + ROAD_STEP; bz < WORLD / 2; bz += ROAD_STEP) {
   const cx = bx, cz = bz; // block centres sit BETWEEN roads (-120..120); the old
@@ -359,6 +390,32 @@ for (let bz = -WORLD / 2 + ROAD_STEP; bz < WORLD / 2; bz += ROAD_STEP) {
     b.position.y = h / 2 + 0.24; b.castShadow = true; b.receiveShadow = true; bg.add(b);
     addCollider(cx + ox, cz + oz, w, d);
     bg.add(box(w + 0.7, 0.55, d + 0.7, trimMat, 0, h + 0.45, 0)); // cornice
+    { // sculpted silhouette: setback upper tier on tall buildings, rounded corner
+      // pilasters, balconies + awnings on the street face, fake AO at the base
+      const wx = cx + ox, wz = cz + oz;
+      aoDiscs.push([wx, 0.27, wz, Math.max(w, d) * 1.65]);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        cornerPosts.push([wx + sx * w / 2, h / 2 + 0.24, wz + sz * d / 2, h]);
+      if (h > 34 && Math.random() < 0.8) {
+        const tw = w * rand(0.55, 0.72), td = d * rand(0.55, 0.72), th = rand(6, 15);
+        const tier = new THREE.Mesh(boxGeo(tw, th, td), pick(facades));
+        tier.position.y = h + 0.7 + th / 2; tier.castShadow = true; tier.receiveShadow = true; bg.add(tier);
+        detailBoxes.push([wx, h + 0.85 + th, wz, tw + 0.7, 0.55, td + 0.7, 0]); // tier cornice
+        if (Math.random() < 0.4) { roofTanks.push([wx + rand(-2, 2), h + 2.6 + th, wz + rand(-2, 2)]);
+          roofCones.push([roofTanks[roofTanks.length - 1][0], h + 5.1 + th, roofTanks[roofTanks.length - 1][2]]); }
+      } else if (Math.random() < 0.3) {
+        roofTanks.push([wx + rand(-3, 3), h + 2.4, wz + rand(-3, 3)]);
+        roofCones.push([roofTanks[roofTanks.length - 1][0], h + 4.9, roofTanks[roofTanks.length - 1][2]]);
+      }
+      const faceZ = pick([-1, 1]);
+      if (h > 16) for (let by = 9; by < h - 3; by += 8.5) for (const bx2 of [-w / 4, w / 4]) {
+        if (Math.random() < 0.35) continue;
+        detailBoxes.push([wx + bx2, by, wz + faceZ * (d / 2 + 0.75), 3.4, 0.28, 1.6, 0]);       // balcony slab
+        detailDark.push([wx + bx2, by + 0.62, wz + faceZ * (d / 2 + 1.45), 3.4, 1.0, 0.12, 0]); // railing
+      }
+      detailAwnings.push([wx, 4.65, wz + faceZ * (d / 2 + 1.15), w * 0.72, 0.16, 2.3,
+        faceZ > 0 ? 0.42 : -0.42, pick(awningCols)]); // slanted shop awning
+    }
     { // dimensional ground floor: stone base, entry canopy, planters, sign band
       bg.add(box(w + 0.35, 0.75, d + 0.35, stoneMat, 0, 0.62, 0, false));
       bg.add(box(w + 0.5, 0.42, d + 0.5, mat(pick([0xff4fa3, 0x19b8d6, 0xffb03a, 0x31556e]), 0.65), 0, 4.05, 0, false));
@@ -378,6 +435,55 @@ for (let bz = -WORLD / 2 + ROAD_STEP; bz < WORLD / 2; bz += ROAD_STEP) {
       ant.position.set(rand(-4, 4), h + 3.4, rand(-4, 4)); bg.add(ant);
     }
   }
+}
+
+// build the instanced de-blockify details (each = 1 draw call)
+{
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const v = new THREE.Vector3(), sc = new THREE.Vector3();
+  const instBoxes = (list, material, colored) => {
+    if (!list.length) return;
+    const inst = new THREE.InstancedMesh(boxGeo(1, 1, 1), material, list.length);
+    list.forEach(([x, y, z, sx, sy, sz, rx, col], i) => {
+      e.set(rx || 0, 0, 0); q.setFromEuler(e); v.set(x, y, z); sc.set(sx, sy, sz);
+      inst.setMatrixAt(i, m4.compose(v, q, sc));
+      if (colored) inst.setColorAt(i, new THREE.Color(col));
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.castShadow = true; inst.receiveShadow = true; inst.frustumCulled = false;
+    scene.add(inst);
+  };
+  instBoxes(detailBoxes, trimMat, false);
+  instBoxes(detailDark, mat(0x2c3138, 0.6, 0.5), false);
+  instBoxes(detailAwnings, new THREE.MeshStandardMaterial({ roughness: 0.85, envMapIntensity: 0.3 }), true);
+  const corners = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.42, 0.48, 1, 10), trimMat, cornerPosts.length);
+  cornerPosts.forEach(([x, y, z, h], i) => {
+    v.set(x, y, z); sc.set(1, h, 1); q.identity();
+    corners.setMatrixAt(i, m4.compose(v, q, sc));
+  });
+  corners.instanceMatrix.needsUpdate = true; corners.castShadow = true; corners.frustumCulled = false;
+  scene.add(corners);
+  const tanks = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.7, 1.7, 3.4, 12), mat(0x8a6a4a, 0.9), roofTanks.length);
+  roofTanks.forEach(([x, y, z], i) => { v.set(x, y, z); sc.set(1, 1, 1); q.identity();
+    tanks.setMatrixAt(i, m4.compose(v, q, sc)); });
+  tanks.instanceMatrix.needsUpdate = true; tanks.castShadow = true; tanks.frustumCulled = false; scene.add(tanks);
+  const cones = new THREE.InstancedMesh(new THREE.ConeGeometry(2.05, 1.7, 12), mat(0x5d4c39, 0.95), roofCones.length);
+  roofCones.forEach(([x, y, z], i) => { v.set(x, y, z); sc.set(1, 1, 1); q.identity();
+    cones.setMatrixAt(i, m4.compose(v, q, sc)); });
+  cones.instanceMatrix.needsUpdate = true; cones.castShadow = true; cones.frustumCulled = false; scene.add(cones);
+  // fake contact AO discs under buildings (soft radial gradient, grounds the boxes)
+  const aoTex = canvasTex(128, 128, (g2, w, h) => {
+    const gr = g2.createRadialGradient(64, 64, 8, 64, 64, 62);
+    gr.addColorStop(0, 'rgba(0,0,0,0.5)'); gr.addColorStop(0.7, 'rgba(0,0,0,0.28)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g2.fillStyle = gr; g2.fillRect(0, 0, w, h);
+  });
+  const ao = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, depthWrite: false }), aoDiscs.length);
+  const qFlat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+  aoDiscs.forEach(([x, y, z, size], i) => { v.set(x, y, z); sc.set(size, size, 1);
+    ao.setMatrixAt(i, m4.compose(v, qFlat, sc)); });
+  ao.instanceMatrix.needsUpdate = true; ao.frustumCulled = false; ao.renderOrder = 1; scene.add(ao);
 }
 
 // ---------- props ----------
@@ -502,6 +608,88 @@ for (let i = 0; i < 14; i++) addDumpster(rand(-150, 105), pick(roadCentres) + pi
 for (let i = 0; i < 8; i++) addBusStop(pick(roadCentres) + 11.5, rand(-150, 150), -Math.PI / 2);
 for (const cx of roadCentres) for (const cz of roadCentres) if (Math.random() < 0.75)
   addTrafficLight(cx + ROAD_W / 2 + 1.4, cz + ROAD_W / 2 + 1.4, Math.PI * 0.75);
+// varied round trees + street props + puddles, all instanced (detail, ~7 draws)
+{
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const v = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
+  const treeSpots = [];
+  for (let i = 0; i < 130; i++) { // sidewalk strip trees (clear of building faces + intersections)
+    const c = pick(roadCentres), side = pick([-11.7, 11.7]), t = rand(-168, 168);
+    if (roadCentres.some(r => Math.abs(t - r) < 12)) continue;
+    const bx = Math.random() < 0.5 ? c + side : t, bz = bx === t ? c + side : t;
+    if (bx > 112 || bz > 172 || bz < -172) continue;
+    treeSpots.push([bx, bz, rand(0.8, 1.45)]);
+  }
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.3, 3.4, 8), trunkMat, treeSpots.length);
+  const canopies = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.9, 1),
+    new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true, envMapIntensity: 0.25 }), treeSpots.length * 2);
+  treeSpots.forEach(([x, z, s2], i) => {
+    e.set(rand(-0.04, 0.04), rand(0, 6.3), rand(-0.04, 0.04)); q.setFromEuler(e);
+    v.set(x, 1.7 * s2, z); sc.set(s2, s2, s2);
+    trunks.setMatrixAt(i, m4.compose(v, q, sc));
+    for (let j = 0; j < 2; j++) {
+      v.set(x + rand(-0.9, 0.9) * s2, (3.9 + j * 1.15) * s2, z + rand(-0.9, 0.9) * s2);
+      const cs = s2 * (j ? 0.72 : 1.05); sc.set(cs, cs * rand(0.8, 1), cs);
+      canopies.setMatrixAt(i * 2 + j, m4.compose(v, q, sc));
+      canopies.setColorAt(i * 2 + j, col.setHSL(rand(0.26, 0.36), rand(0.42, 0.6), rand(0.2, 0.34)));
+    }
+  });
+  for (const inst of [trunks, canopies]) {
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.castShadow = true; inst.frustumCulled = false; scene.add(inst);
+  }
+  // bollards at intersections, trash cans + planters along sidewalks
+  const bollards = [], cans = [], planters = [], shrubs = [];
+  for (const cx of roadCentres) for (const cz of roadCentres)
+    for (const [ox, oz] of [[-10.6, -10.6], [10.6, -10.6], [-10.6, 10.6], [10.6, 10.6]])
+      if (Math.random() < 0.7) bollards.push([cx + ox, cz + oz]);
+  for (let i = 0; i < 70; i++) {
+    const c = pick(roadCentres), t = rand(-165, 165), side = pick([-10.7, 10.7]);
+    if (Math.random() < 0.5) cans.push([c + side, t]); else cans.push([t, c + side]);
+  }
+  for (let i = 0; i < 60; i++) {
+    const c = pick(roadCentres), t = rand(-165, 165), side = pick([-11.1, 11.1]);
+    const px = Math.random() < 0.5 ? c + side : t, pz = px === t ? c + side : t;
+    if (px > 112) continue;
+    planters.push([px, pz]); shrubs.push([px, pz]);
+  }
+  const bollardInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.17, 0.2, 1.05, 10),
+    mat(0x39424e, 0.5, 0.6), bollards.length);
+  bollards.forEach(([x, z], i) => { v.set(x, 0.52, z); sc.set(1, 1, 1); q.identity();
+    bollardInst.setMatrixAt(i, m4.compose(v, q, sc)); });
+  const canInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.42, 0.36, 1.05, 11),
+    mat(0x2e6e4e, 0.65, 0.4), cans.length);
+  cans.forEach(([x, z], i) => { v.set(x, 0.76, z); sc.set(1, 1, 1); q.identity();
+    canInst.setMatrixAt(i, m4.compose(v, q, sc)); });
+  const planterInst = new THREE.InstancedMesh(boxGeo(1.7, 0.8, 1.7), stoneMat, planters.length);
+  planters.forEach(([x, z], i) => { v.set(x, 0.64, z); sc.set(1, 1, 1); q.identity();
+    planterInst.setMatrixAt(i, m4.compose(v, q, sc)); });
+  const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubs.length);
+  shrubs.forEach(([x, z], i) => { v.set(x, 1.35, z); sc.set(1.25, 0.95, 1.25); q.identity();
+    shrubInst.setMatrixAt(i, m4.compose(v, q, sc)); });
+  for (const inst of [bollardInst, canInst, planterInst, shrubInst]) {
+    inst.instanceMatrix.needsUpdate = true; inst.castShadow = true;
+    inst.frustumCulled = false; scene.add(inst);
+  }
+  // road puddles: fake sky reflections (glossy env-mapped ellipses on the asphalt)
+  const puddles = [];
+  for (let i = 0; i < 90; i++) {
+    const c = pick(roadCentres), t = rand(-170, 170), off = rand(-6.5, 6.5);
+    puddles.push(Math.random() < 0.5 ? [c + off, t] : [t, c + off]);
+  }
+  const puddleInst = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 18),
+    new THREE.MeshStandardMaterial({ color: 0x9fd0e8, roughness: 0.05, metalness: 0.25,
+      envMapIntensity: 2.2, transparent: true, opacity: 0.82 }), puddles.length);
+  const qFlat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+  puddles.forEach(([x, z], i) => {
+    e.set(0, 0, rand(0, 6.3)); // in-plane spin via scale axes below
+    v.set(x, 0.045, z); sc.set(rand(1.2, 3.4), rand(0.8, 2), 1);
+    puddleInst.setMatrixAt(i, m4.compose(v, qFlat, sc));
+  });
+  puddleInst.instanceMatrix.needsUpdate = true; puddleInst.frustumCulled = false;
+  puddleInst.receiveShadow = true; scene.add(puddleInst);
+}
 // beach umbrellas + boats
 for (let i = 0; i < 16; i++) {
   const x = rand(178, 218), z = rand(-170, 170), g = new THREE.Group();
@@ -651,49 +839,190 @@ buildHouse(129, -122, 4500, 'Palm Villa', 0xf2e3c8);
 buildHouse(129, -152, 7500, 'Ocean Mansion', 0xf7f0e0);
 buildHouse(-166, 62, 3200, 'Sunset House', 0xf2c9b8, false);
 buildHouse(-166, 112, 9800, 'Skyline Penthouse', 0xd9e6ea, false);
+// enterable interiors: store + bank are hollow shells with a real door gap.
+// Walk in physically, or press F/E at the marker to step inside (fade). Inside,
+// aim a gun at the clerk/tellers -> hands up, cash pays out over time.
+const interiorGlass = new THREE.MeshPhysicalMaterial({ color: 0x9fd8ef, roughness: 0.08, metalness: 0.3,
+  transparent: true, opacity: 0.3, envMapIntensity: 1.5 });
+const ceilLightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6dd, emissiveIntensity: 1.6 });
+function moneyBagMesh() {
+  const g = new THREE.Group();
+  const sack = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), mat(0x2e7d4f, 0.95));
+  sack.scale.set(1, 1.15, 1); sack.position.y = 0.45; sack.castShadow = true; g.add(sack);
+  const knot = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.34, 9), mat(0x256b42, 0.95));
+  knot.position.y = 0.98; g.add(knot);
+  const dollar = textSign('$', 0.55, 0.55, '#2e7d4f', '#eaffea', 150);
+  dollar.position.set(0, 0.48, 0.43); g.add(dollar);
+  g.visible = false; return g;
+}
 function buildStore(x, z, name, payout, stars, hold, signBg, signFg) {
   const g = new THREE.Group();
-  g.add(box(17, 7.5, 15, mat(0xe8dcc8, 0.9), 1.5, 3.75, 0));
-  g.add(box(18, 0.8, 16, mat(0x39424e, 0.85), 1.5, 7.9, 0));
-  // open glass storefront (west face) with visible interior, shelves + clerk
-  const glassM = new THREE.MeshStandardMaterial({ color: 0x9fd8ef, roughness: 0.12, metalness: 0.3, transparent: true, opacity: 0.32 });
-  g.add(box(0.16, 4.6, 13.5, glassM, -7.1, 2.5, 0, false));
-  g.add(box(3.2, 1.15, 7.5, mat(0x8a5a34, 0.85), -4.6, 0.8, 2.5)); // counter
-  for (let i = 0; i < 3; i++) {
-    g.add(box(1.1, 3.4, 9, mat(0x2c4a63, 0.8), 3.5 + i * 2.6, 1.9, -1));
-    for (let j = 0; j < 12; j++) g.add(box(0.55, 0.55, 0.55,
-      mat(pick([0xff4fa3, 0xffc53d, 0x2ecc71, 0x19b8d6, 0xff6b4a]), 0.8), 3.5 + i * 2.6, rand(0.8, 3.4), rand(-5, 3), false));
+  const wallM = mat(0xe8dcc8, 0.9), innerM = mat(0xf3ead8, 0.92);
+  // hollow shell (was a solid box): back/side walls, roof, glass front with door gap
+  g.add(box(0.45, 7.5, 15, wallM, 9.8, 3.75, 0));                    // back (east)
+  g.add(box(17, 7.5, 0.45, wallM, 1.5, 3.75, -7.3));                 // sides
+  g.add(box(17, 7.5, 0.45, wallM, 1.5, 3.75, 7.3));
+  g.add(box(18, 0.8, 16, mat(0x39424e, 0.85), 1.5, 7.9, 0));         // roof slab
+  g.add(box(18.4, 0.5, 16.4, mat(0x2c333c, 0.85), 1.5, 7.35, 0, false)); // parapet band
+  for (const sd of [-1, 1]) { // glass front segments, 3.2-wide door gap in the middle
+    g.add(box(0.16, 4.6, 5.9, interiorGlass, -7.1, 2.5, sd * 4.55, false));
+    g.add(box(0.3, 7.5, 0.5, wallM, -7.1, 3.75, sd * 7.3, false));   // corner posts
+    g.add(box(0.24, 4.6, 0.24, mat(0x2c3138, 0.6, 0.5), -7.1, 2.5, sd * 1.7, false)); // door frame
   }
-  const clerk = buildCharacter(0x2ecc71); clerk.group.position.set(-2.8, 0.24, 2.5); clerk.group.rotation.y = -Math.PI / 2;
-  g.add(clerk.group);
+  g.add(box(0.3, 2.7, 15, wallM, -7.1, 6.15, 0, false));             // header above glass/door
+  const doors = [-1, 1].map(sd => { // sliding doors (open when player is near)
+    const d = box(0.1, 4.3, 1.55, interiorGlass, -7.05, 2.35, sd * 0.8, false);
+    g.add(d); return { mesh: d, sd, closedZ: sd * 0.8 };
+  });
+  // interior: tile floor, ceiling + light panels, posters
+  const floorTex = canvasTex(256, 256, (c2, w, h) => {
+    c2.fillStyle = '#d8d2c4'; c2.fillRect(0, 0, w, h);
+    for (let i = 0; i <= 4; i++) { c2.fillStyle = 'rgba(90,85,70,.55)';
+      c2.fillRect(i * 64 - 1, 0, 3, h); c2.fillRect(0, i * 64 - 1, w, 3); }
+    noiseOver(c2, w, h, 1600, 0.06);
+  }, 6);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(16.8, 14.4),
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.5, envMapIntensity: 0.5 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(1.5, 0.26, 0); floor.receiveShadow = true; g.add(floor);
+  g.add(box(16.8, 0.18, 14.4, innerM, 1.5, 5.6, 0, false));          // ceiling
+  for (let i = 0; i < 4; i++) g.add(box(3.4, 0.1, 1.1, ceilLightMat, -3.5 + i * 3.6, 5.48, 0, false));
+  const poster = textSign('ICE COLD DRINKS', 4.6, 1.5, '#0d2b3a', '#7de8ff', 72);
+  poster.position.set(1, 3.6, -7.02); g.add(poster);
+  const poster2 = textSign('LOTTO · SNACKS · COFFEE', 5.2, 1.3, '#2b1408', '#ffb03a', 62);
+  poster2.position.set(1, 3.6, 7.02); poster2.rotation.y = Math.PI; g.add(poster2);
+  // counter + register + clerk (north side), money bag appears on the counter
+  g.add(box(3.2, 1.15, 7.5, mat(0x8a5a34, 0.85), -4.6, 0.8, 2.5));
+  g.add(box(3.5, 0.12, 7.8, mat(0xd8cfbc, 0.5), -4.6, 1.42, 2.5, false));
+  g.add(box(0.9, 0.55, 0.9, mat(0x22262b, 0.6, 0.4), -4.9, 1.75, 1.2, false)); // register
+  const regScreen = box(0.7, 0.5, 0.08, new THREE.MeshStandardMaterial({ color: 0x0d2b1a,
+    emissive: 0x2eff7a, emissiveIntensity: 0.9 }), -5.15, 2.2, 1.2, false);
+  regScreen.rotation.z = 0.3; g.add(regScreen);
+  const bag = moneyBagMesh(); bag.position.set(-4.7, 1.48, 3.6); g.add(bag);
+  const clerk = buildCharacter(0x2ecc71); clerk.group.position.set(-2.8, 0.24, 2.5);
+  clerk.group.rotation.y = -Math.PI / 2; g.add(clerk.group);
+  // shelf aisles with product rows + fridge wall at the back
+  for (let i = 0; i < 3; i++) {
+    const sx = 3.5 + i * 2.6;
+    g.add(box(1.1, 3.4, 9, mat(0x2c4a63, 0.8), sx, 1.9, -1));
+    for (let lvl = 0; lvl < 4; lvl++) for (const sd of [-1, 1])
+      g.add(box(0.1, 0.52, 8.6, mat(pick([0xff4fa3, 0xffc53d, 0x2ecc71, 0x19b8d6, 0xff6b4a, 0xf2f2f2]), 0.75),
+        sx + sd * 0.6, 0.85 + lvl * 0.78, -1, false));
+  }
+  for (let i = 0; i < 4; i++) { // drink fridges, glowing
+    g.add(box(0.9, 4.2, 3.1, mat(0x39424e, 0.6, 0.4), 9.1, 2.3, -5.2 + i * 3.45));
+    g.add(box(0.1, 3.6, 2.7, new THREE.MeshStandardMaterial({ color: 0xbfe9ff,
+      emissive: 0x7de8ff, emissiveIntensity: 0.55, roughness: 0.2 }), 8.6, 2.3, -5.2 + i * 3.45, false));
+  }
   const sign = textSign(name, 16, 3.1, signBg, signFg, 96);
   sign.position.set(-7.4, 8.9, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
   const dollar = textSign('$ ROB ME $', 8, 1.9, '#2b1408', '#ffd23f', 104);
   dollar.position.set(-7.4, 5.9, 0); dollar.rotation.y = -Math.PI / 2; g.add(dollar);
   g.position.set(x, 0.24, z); scene.add(g); registerCull(g, x, z, 245);
-  addCollider(x + 4.5, z, 11, 15.4); addCollider(x - 6.5, z - 6.8, 4, 1.6); addCollider(x - 6.5, z + 6.8, 4, 1.6);
-  const store = { name, x, z, door: new THREE.Vector3(x - 11.5, 0, z), payout, stars, hold,
-    cooldownUntil: 0, marker: propertyMarker(x - 11.5, z, 0xffd23f), clerk };
+  addCollider(x + 9.8, z, 0.9, 15.2); addCollider(x + 1.5, z - 7.3, 17.2, 0.9);
+  addCollider(x + 1.5, z + 7.3, 17.2, 0.9);
+  addCollider(x - 7.1, z - 4.55, 0.6, 6.1); addCollider(x - 7.1, z + 4.55, 0.6, 6.1);
+  addCollider(x - 4.6, z + 2.5, 3.4, 7.7);                            // counter
+  for (let i = 0; i < 3; i++) addCollider(x + 3.5 + i * 2.6, z - 1, 1.5, 9.2); // shelves
+  addCollider(x + 9.1, z, 1.4, 14.4);                                 // fridges
+  const store = { name, kind: 'store', x, z, door: new THREE.Vector3(x - 11.5, 0, z), payout, stars, hold,
+    cooldownUntil: 0, marker: propertyMarker(x - 11.5, z, 0xffd23f), clerk, clerks: [clerk], doors, bag,
+    entry: new THREE.Vector3(x - 6.0, 0, z - 2.4), clerkPos: new THREE.Vector3(x - 2.8, 1.5, z + 2.5),
+    insideRect: { minX: x - 7.2, maxX: x + 10, minZ: z - 7.4, maxZ: z + 7.4 } };
   STORES.push(store); return store;
 }
 buildStore(129, -18, '24/7 STORE', [450, 850], 3, 4, '#0d2b3a', '#7de8ff');
 buildStore(129, -78, 'LIQUOR & SNACKS', [600, 1100], 3, 4.5, '#2b0d2b', '#ff7ac0');
-{ // bank — big, columned, unmissable
-  const g = new THREE.Group();
-  g.add(box(19, 11, 19, mat(0xe6ddc8, 0.85), 2, 5.5, 0));
-  g.add(box(21, 1.1, 21, mat(0xb8a888, 0.9), 2, 11.5, 0));
+{ // bank — hollow, columned, enterable: teller counter, vault, queue ropes
+  const g = new THREE.Group(), x = BANK.x, z = BANK.z;
+  const wallM = mat(0xe6ddc8, 0.85), innerM = mat(0xf0e8d8, 0.9);
+  g.add(box(0.5, 11, 19, wallM, 11.2, 5.5, 0));                       // back wall
+  g.add(box(20, 11, 0.5, wallM, 1.6, 5.5, -9.3));                    // sides
+  g.add(box(20, 11, 0.5, wallM, 1.6, 5.5, 9.3));
+  g.add(box(21.5, 1.1, 21, mat(0xb8a888, 0.9), 1.6, 11.5, 0));       // roof
+  g.add(box(22, 0.55, 21.5, mat(0x9a8a68, 0.9), 1.6, 10.75, 0, false)); // cornice
+  for (const sd of [-1, 1]) { // front wall + tall windows, door gap in the middle
+    g.add(box(0.45, 11, 7.1, wallM, -8.4, 5.5, sd * 5.75));
+    for (let i = 0; i < 3; i++)
+      g.add(box(0.14, 6.4, 1.7, interiorGlass, -8.62, 4.6, sd * (3.4 + i * 2.3), false));
+  }
+  g.add(box(0.45, 4.6, 4.4, wallM, -8.4, 8.7, 0, false));            // header over door
   for (let i = -3; i <= 3; i++) {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 10, 14), mat(0xf4f1e8, 0.8));
-    col.position.set(-8.6, 5, i * 2.9); col.castShadow = true; g.add(col);
+    col.position.set(-9.8, 5, i * 2.9); col.castShadow = true; g.add(col);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.7, 0.5, 14), mat(0xb8a888, 0.85));
+    cap.position.set(-9.8, 10.1, i * 2.9); g.add(cap);
   }
-  const vault = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.7, 28), mat(0x8a939e, 0.35, 0.9));
-  vault.rotation.z = Math.PI / 2; vault.position.set(-6.2, 3.1, 0); g.add(vault);
+  const doors = [-1, 1].map(sd => {
+    const d = box(0.1, 4.6, 1.9, interiorGlass, -8.35, 2.5, sd * 1.0, false);
+    g.add(d); return { mesh: d, sd, closedZ: sd * 1.0 };
+  });
+  // interior: marble floor, red carpet, coffered ceiling lights
+  const marbleTex = canvasTex(256, 256, (c2, w, h) => {
+    c2.fillStyle = '#e8e2d4'; c2.fillRect(0, 0, w, h);
+    for (let i = 0; i < 26; i++) { c2.strokeStyle = `rgba(150,140,120,${rand(0.12, 0.3)})`;
+      c2.lineWidth = rand(1, 2.4); c2.beginPath();
+      let px = rand(0, w), py = rand(0, h); c2.moveTo(px, py);
+      for (let j = 0; j < 4; j++) { px += rand(-50, 50); py += rand(-50, 50); c2.lineTo(px, py); } c2.stroke(); }
+    c2.fillStyle = 'rgba(120,110,90,.6)';
+    for (let i = 0; i <= 2; i++) { c2.fillRect(i * 128 - 1, 0, 3, h); c2.fillRect(0, i * 128 - 1, w, 3); }
+  }, 5);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(19.6, 18.2),
+    new THREE.MeshStandardMaterial({ map: marbleTex, roughness: 0.32, envMapIntensity: 0.7 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(1.6, 0.26, 0); floor.receiveShadow = true; g.add(floor);
+  g.add(box(15, 0.06, 3.4, mat(0x8a1626, 0.98), -0.5, 0.3, 0, false)); // carpet runner
+  g.add(box(19.6, 0.2, 18.2, innerM, 1.6, 8.6, 0, false));
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++)
+    g.add(box(3.2, 0.1, 2.2, ceilLightMat, -4.5 + i * 5.5, 8.46, -5.5 + j * 5.5, false));
+  // teller counter row + glass screens + monitors + 3 tellers
+  g.add(box(1.3, 1.25, 13, mat(0x5d4c39, 0.7), 2.2, 0.85, 0));
+  g.add(box(1.7, 0.12, 13.4, mat(0xd8cfbc, 0.4), 2.2, 1.52, 0, false));
+  const tellers = [];
+  for (const tz of [-4.2, 0, 4.2]) {
+    g.add(box(0.08, 1.15, 3.4, interiorGlass, 2.05, 2.15, tz, false));
+    g.add(box(0.55, 0.42, 0.08, new THREE.MeshStandardMaterial({ color: 0x0d1a2b,
+      emissive: 0x7de8ff, emissiveIntensity: 0.7 }), 2.75, 1.95, tz + 0.7, false));
+    const teller = buildCharacter(0x2456a6);
+    teller.group.position.set(3.9, 0.24, tz); teller.group.rotation.y = -Math.PI / 2;
+    g.add(teller.group); tellers.push(teller);
+  }
+  const bag = moneyBagMesh(); bag.position.set(2.2, 1.58, 0.9); bag.scale.setScalar(1.5); g.add(bag);
+  // vault: big round door on the back wall with spokes + gold glow inside rim
+  const vault = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 0.7, 30), mat(0x8a939e, 0.3, 0.92));
+  vault.rotation.z = Math.PI / 2; vault.position.set(10.7, 3.2, 0); vault.castShadow = true; g.add(vault);
+  const vaultRing = new THREE.Mesh(new THREE.TorusGeometry(2.85, 0.22, 10, 36), mat(0xd8a83a, 0.32, 0.9));
+  vaultRing.rotation.y = Math.PI / 2; vaultRing.position.set(10.55, 3.2, 0); g.add(vaultRing);
+  for (let i = 0; i < 4; i++) {
+    const spoke = box(0.12, 3.6, 0.3, mat(0x5a626c, 0.4, 0.85), 10.28, 3.2, 0, false);
+    spoke.rotation.x = i * Math.PI / 4; g.add(spoke);
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.5, 16), mat(0xd8a83a, 0.3, 0.9));
+  hub.rotation.z = Math.PI / 2; hub.position.set(10.2, 3.2, 0); g.add(hub);
+  const vaultSign = textSign('VAULT', 4.4, 1.1, '#101820', '#ffd23f', 92);
+  vaultSign.position.set(10.9, 6.9, 0); vaultSign.rotation.y = -Math.PI / 2; g.add(vaultSign);
+  // queue rope posts + plants + benches
+  for (const qz of [-3.4, 3.4]) for (const qx of [-2.5, 0.5]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.05, 9), mat(0xd8a83a, 0.3, 0.9));
+    post.position.set(qx, 0.78, qz); g.add(post);
+  }
+  for (const qz of [-3.4, 3.4]) g.add(box(3.1, 0.09, 0.09, mat(0x8a1626, 0.9), -1, 1.24, qz, false));
+  for (const [px, pz] of [[-6.5, -7.6], [-6.5, 7.6], [8.5, -7.6], [8.5, 7.6]]) {
+    g.add(box(1.5, 0.85, 1.5, mat(0x8d8578, 0.9), px, 0.68, pz));
+    const shrub = new THREE.Mesh(shrubGeo, shrubMat);
+    shrub.scale.set(1.7, 1.5, 1.7); shrub.position.set(px, 1.75, pz); shrub.castShadow = true; g.add(shrub);
+  }
   const sign = textSign('🏦 VICE BAY BANK', 18, 3.4, '#101820', '#ffd23f', 92);
-  sign.position.set(-8.9, 13.2, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
-  const clerk = buildCharacter(0x2456a6); clerk.group.position.set(-4.5, 0.24, 3); clerk.group.rotation.y = -Math.PI / 2; g.add(clerk.group);
-  g.position.set(BANK.x, 0.24, BANK.z); scene.add(g); registerCull(g, BANK.x, BANK.z, 245);
-  addCollider(BANK.x + 5, BANK.z, 13, 19.4); addCollider(BANK.x - 8.6, BANK.z - 8.6, 2, 2.4); addCollider(BANK.x - 8.6, BANK.z + 8.6, 2, 2.4);
-  BANK.marker = propertyMarker(BANK.door.x, BANK.door.z, 0xffd23f); BANK.clerk = clerk;
+  sign.position.set(-10.1, 12.9, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
+  g.position.set(x, 0.24, z); scene.add(g); registerCull(g, x, z, 245);
+  addCollider(x + 11.2, z, 1, 19.2); addCollider(x + 1.6, z - 9.3, 20.4, 1);
+  addCollider(x + 1.6, z + 9.3, 20.4, 1);
+  addCollider(x - 8.4, z - 5.75, 0.8, 7.3); addCollider(x - 8.4, z + 5.75, 0.8, 7.3);
+  addCollider(x + 2.2, z, 1.7, 13.4);                                 // teller counter
+  addCollider(x - 9.8, z - 8.7, 1.6, 1.8); addCollider(x - 9.8, z + 8.7, 1.6, 1.8);
+  BANK.kind = 'bank'; BANK.clerk = tellers[1]; BANK.clerks = tellers; BANK.doors = doors; BANK.bag = bag;
+  BANK.entry = new THREE.Vector3(x - 6.2, 0, z);
+  BANK.clerkPos = new THREE.Vector3(x + 3.9, 1.5, z);
+  BANK.insideRect = { minX: x - 8.6, maxX: x + 11.4, minZ: z - 9.4, maxZ: z + 9.4 };
+  BANK.marker = propertyMarker(BANK.door.x, BANK.door.z, 0xffd23f);
 }
 { // dealership — glass showroom + lot of supercars
   const g = new THREE.Group();
@@ -1103,87 +1432,210 @@ function resetPed(ped, anywhere) {
 for (let i = 0; i < 20; i++) spawnPed();
 
 // ---------- audio (WebAudio synth, no files) ----------
+// Overhaul: everything routes through a master gain -> compressor (no clipping),
+// shots get crack+body+reverb tail, plus footsteps/doors/cash/alarm/ambience.
 const AudioSys = {
-  ctx: null, engine: null, engineGain: null, siren: null, sirenGain: null, eng2: null, engSub: null, engNoise: null, engFilter: null, lastSpeed: 0, popAt: 0,
+  ctx: null, master: null, verb: null, noiseBuf: null,
+  engine: null, engineGain: null, eng2: null, engSub: null, engNoise: null, engFilter: null, engWhine: null,
+  siren: null, sirenGain: null, alarmOsc: null, alarmGain: null,
+  ambGain: null, waveGain: null, lastSpeed: 0, popAt: 0, birdAt: 0, gear: 0, sirenDist: 0,
   init() {
     if (this.ctx) { this.ctx.resume(); return; }
     try {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const mk = (type, freq) => { const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-        o.type = type; o.frequency.value = freq; g.gain.value = 0; o.connect(g).connect(this.ctx.destination); o.start();
-        return [o, g]; };
-      // layered roar: saw + detuned saw + square sub + filtered exhaust noise
-      this.engFilter = this.ctx.createBiquadFilter();
+      const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.knee.value = 24; comp.ratio.value = 8;
+      comp.attack.value = 0.002; comp.release.value = 0.18;
+      comp.connect(ctx.destination);
+      this.master = ctx.createGain(); this.master.gain.value = 0.9;
+      this.master.connect(comp);
+      // generated impulse reverb (city slap-back for gunshots/alarms)
+      const verbLen = Math.floor(ctx.sampleRate * 1.1);
+      const verbBuf = ctx.createBuffer(2, verbLen, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) { const d = verbBuf.getChannelData(ch);
+        for (let i = 0; i < verbLen; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / verbLen, 2.6); }
+      this.verb = ctx.createConvolver(); this.verb.buffer = verbBuf;
+      const verbGain = ctx.createGain(); verbGain.gain.value = 0.5;
+      this.verb.connect(verbGain).connect(this.master);
+      // shared white-noise buffer (all noise SFX slice this, no per-shot alloc)
+      const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+      const nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+      this.noiseBuf = nb;
+      // --- engine: saw + detuned saw + square sub + exhaust noise + turbo whine ---
+      this.engFilter = ctx.createBiquadFilter();
       this.engFilter.type = 'lowpass'; this.engFilter.frequency.value = 420; this.engFilter.Q.value = 2.2;
-      this.engineGain = this.ctx.createGain(); this.engineGain.gain.value = 0;
-      this.engFilter.connect(this.engineGain).connect(this.ctx.destination);
-      const mkEng = (type, freq, vol) => { const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      this.engineGain = ctx.createGain(); this.engineGain.gain.value = 0;
+      this.engFilter.connect(this.engineGain).connect(this.master);
+      const mkEng = (type, freq, vol) => { const o = ctx.createOscillator(), g = ctx.createGain();
         o.type = type; o.frequency.value = freq; g.gain.value = vol;
         o.connect(g).connect(this.engFilter); o.start(); return o; };
-      this.engine = mkEng('sawtooth', 55, 0.55);
-      this.eng2 = mkEng('sawtooth', 82, 0.34);
-      this.engSub = mkEng('square', 28, 0.5);
-      const nb = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate);
-      const nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-      this.engNoise = this.ctx.createBufferSource(); this.engNoise.buffer = nb; this.engNoise.loop = true;
-      const ng = this.ctx.createGain(); ng.gain.value = 0.16;
+      this.engine = mkEng('sawtooth', 55, 0.5);
+      this.eng2 = mkEng('sawtooth', 82, 0.3);
+      this.engSub = mkEng('square', 28, 0.45);
+      this.engWhine = mkEng('sine', 900, 0.035);
+      this.engNoise = ctx.createBufferSource(); this.engNoise.buffer = nb; this.engNoise.loop = true;
+      const ng = ctx.createGain(); ng.gain.value = 0.15;
       this.engNoise.connect(ng).connect(this.engFilter); this.engNoise.start();
-      [this.siren, this.sirenGain] = mk('triangle', 800);
-      const lfo = this.ctx.createOscillator(), lg = this.ctx.createGain();
-      lfo.frequency.value = 0.55; lg.gain.value = 260; lfo.connect(lg).connect(this.siren.frequency); lfo.start();
+      // --- siren (gain/pitch driven by nearest cop distance = doppler-ish) ---
+      this.siren = ctx.createOscillator(); this.siren.type = 'triangle'; this.siren.frequency.value = 820;
+      this.sirenGain = ctx.createGain(); this.sirenGain.gain.value = 0;
+      const sirenFilter = ctx.createBiquadFilter(); sirenFilter.type = 'bandpass';
+      sirenFilter.frequency.value = 900; sirenFilter.Q.value = 0.8;
+      this.siren.connect(sirenFilter).connect(this.sirenGain).connect(this.master);
+      const lfo = ctx.createOscillator(), lg = ctx.createGain();
+      lfo.frequency.value = 0.5; lg.gain.value = 240;
+      lfo.connect(lg).connect(this.siren.frequency); lfo.start(); this.siren.start();
+      // --- robbery alarm (two-tone, toggled) ---
+      this.alarmOsc = ctx.createOscillator(); this.alarmOsc.type = 'square'; this.alarmOsc.frequency.value = 880;
+      this.alarmGain = ctx.createGain(); this.alarmGain.gain.value = 0;
+      const alarmFilter = ctx.createBiquadFilter(); alarmFilter.type = 'bandpass';
+      alarmFilter.frequency.value = 1000; alarmFilter.Q.value = 2;
+      this.alarmOsc.connect(alarmFilter).connect(this.alarmGain).connect(this.master);
+      const alfo = ctx.createOscillator(), alg = ctx.createGain();
+      alfo.type = 'square'; alfo.frequency.value = 1.6; alg.gain.value = 190;
+      alfo.connect(alg).connect(this.alarmOsc.frequency); alfo.start(); this.alarmOsc.start();
+      // --- ambience: city wash + waves (gain by beach proximity in update) ---
+      const mkAmb = (freq, q, vol) => {
+        const src = ctx.createBufferSource(); src.buffer = nb; src.loop = true;
+        src.playbackRate.value = rand(0.7, 1);
+        const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; f.Q.value = q;
+        const g = ctx.createGain(); g.gain.value = vol;
+        src.connect(f).connect(g).connect(this.master); src.start(); return g;
+      };
+      this.ambGain = mkAmb(320, 0.4, 0.016);          // distant traffic/city hum
+      this.waveGain = mkAmb(700, 0.6, 0);             // surf, swells via LFO below
+      const wlfo = ctx.createOscillator(), wlg = ctx.createGain();
+      wlfo.frequency.value = 0.11; wlg.gain.value = 0.012;
+      wlfo.connect(wlg).connect(this.waveGain.gain); wlfo.start();
     } catch { /* no audio */ }
   },
-  beep(freq, dur = 0.12, type = 'sine', vol = 0.16, slideTo) {
+  // low-level helpers -------------------------------------------------------
+  tone(freq, dur, type = 'sine', vol = 0.15, slideTo, delay = 0, verbSend = 0) {
     if (!this.ctx) return;
-    const o = this.ctx.createOscillator(), g = this.ctx.createGain(), t = this.ctx.currentTime;
+    const ctx = this.ctx, t = ctx.currentTime + delay;
+    const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
-    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(this.ctx.destination); o.start(t); o.stop(t + dur + 0.02);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(this.master);
+    if (verbSend > 0) { const vg = ctx.createGain(); vg.gain.value = verbSend; g.connect(vg).connect(this.verb); }
+    o.start(t); o.stop(t + dur + 0.05);
   },
-  noise(dur = 0.16, vol = 0.3, freq = 900) {
+  noiseBurst(dur, vol, filterType, freq, q = 0.7, delay = 0, verbSend = 0, slideTo) {
     if (!this.ctx) return;
-    const n = Math.floor(this.ctx.sampleRate * dur), buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-    const src = this.ctx.createBufferSource(); src.buffer = buf;
-    const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
-    const g = this.ctx.createGain(); g.gain.value = vol;
-    src.connect(f).connect(g).connect(this.ctx.destination); src.start();
+    const ctx = this.ctx, t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource(); src.buffer = this.noiseBuf;
+    src.playbackRate.value = rand(0.92, 1.08);
+    const f = ctx.createBiquadFilter(); f.type = filterType; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
+    if (slideTo) f.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f).connect(g).connect(this.master);
+    if (verbSend > 0) { const vg = ctx.createGain(); vg.gain.value = verbSend; g.connect(vg).connect(this.verb); }
+    src.start(t, rand(0, 1.2)); src.stop(t + dur + 0.05);
   },
-  horn() { this.beep(370, 0.42, 'square', 0.1); this.beep(466, 0.42, 'square', 0.08); },
-  ding() { this.beep(1180, 0.14, 'sine', 0.18); setTimeout(() => this.beep(1560, 0.2, 'sine', 0.16), 90); },
-  shot(big) { this.noise(big ? 0.2 : 0.13, big ? 0.6 : 0.48, 3400); this.beep(big ? 110 : 150, 0.12, 'square', 0.2, 45);
-    this.noise(0.05, 0.25, 6000); },
-  pop() { this.noise(0.07, 0.32, 900); this.beep(90, 0.08, 'square', 0.16, 40); },
-  crash(big) { this.noise(big ? 0.4 : 0.2, big ? 0.5 : 0.28, 480); },
+  beep(freq, dur = 0.12, type = 'sine', vol = 0.14, slideTo) { this.tone(freq, dur, type, vol, slideTo); },
+  noise(dur = 0.16, vol = 0.26, freq = 900) { this.noiseBurst(dur, vol, 'lowpass', freq); },
+  click(vol = 0.12, freq = 2400, delay = 0) { this.noiseBurst(0.035, vol, 'bandpass', freq, 2.5, delay); },
+  // game SFX ----------------------------------------------------------------
+  shot(kind) { // crack + body thump + mechanical cycle + city echo, per weapon
+    const big = kind === 'rifle' || kind === true, smg = kind === 'smg';
+    const v = big ? 0.85 : smg ? 0.55 : 0.68;
+    this.noiseBurst(0.045, v, 'highpass', 1800, 0.6, 0, 0.25);              // supersonic crack
+    this.noiseBurst(big ? 0.3 : 0.18, v * 0.9, 'lowpass', big ? 1500 : 2100, 0.5, 0, 0.5, 220); // body
+    this.tone(big ? 95 : 130, 0.14, 'sine', v * 0.55, 38);                  // chest thump
+    this.click(0.1, 3200, smg ? 0.05 : 0.09);                               // slide/bolt cycle
+    if (G.inside) this.noiseBurst(0.22, 0.3, 'bandpass', 900, 1.2, 0.02, 0.9); // indoor slap
+  },
+  reloadSfx() { // mag out, mag in, slide rack
+    this.click(0.16, 1600, 0); this.click(0.12, 1100, 0.14);
+    this.noiseBurst(0.07, 0.14, 'bandpass', 700, 1.5, 0.3);
+    this.click(0.2, 2600, 0.52); this.click(0.24, 3400, 0.66);
+  },
+  footstep(running) {
+    this.noiseBurst(0.07, running ? 0.13 : 0.09, 'lowpass', rand(380, 560), 0.8);
+    this.tone(rand(62, 78), 0.06, 'sine', 0.05, 45);
+  },
+  carDoor() { // latch click + solid thunk + seal squeak
+    this.click(0.14, 2800, 0);
+    this.tone(105, 0.16, 'sine', 0.3, 52, 0.03);
+    this.noiseBurst(0.1, 0.16, 'lowpass', 500, 0.7, 0.03);
+    this.click(0.08, 1900, 0.16);
+  },
+  horn() { this.tone(370, 0.45, 'square', 0.07); this.tone(466, 0.45, 'square', 0.06);
+           this.tone(740, 0.45, 'square', 0.02); },
+  ding() { this.tone(1318, 0.16, 'sine', 0.14); this.tone(1760, 0.24, 'sine', 0.12, null, 0.09); },
+  cash() { // register bell + drawer + bill rustle
+    this.tone(2093, 0.35, 'sine', 0.1); this.tone(2637, 0.28, 'sine', 0.06, null, 0.02);
+    this.noiseBurst(0.16, 0.12, 'bandpass', 900, 1, 0.05);
+    this.noiseBurst(0.22, 0.09, 'highpass', 3200, 0.6, 0.12);
+  },
+  alarm(on) { if (this.ctx) this.alarmGain.gain.setTargetAtTime(on ? 0.045 : 0, this.ctx.currentTime, 0.08); },
+  pop() { this.noiseBurst(0.08, 0.3, 'lowpass', 800); this.tone(90, 0.09, 'sine', 0.2, 40); },
+  crash(big) { // metal crunch + thud + glass sparkle
+    this.noiseBurst(big ? 0.45 : 0.22, big ? 0.55 : 0.3, 'lowpass', 620, 0.6, 0, 0.3, 140);
+    this.tone(big ? 68 : 84, 0.28, 'sine', big ? 0.42 : 0.24, 34);
+    this.noiseBurst(0.3, big ? 0.2 : 0.1, 'highpass', 4200, 0.5, 0.03, 0.4);
+    this.click(0.14, 1500, 0.1); this.click(0.1, 2100, 0.19);
+  },
+  boom() { // explosion: sub drop + long rumble + debris
+    this.tone(120, 0.9, 'sine', 0.8, 26, 0, 0.6);
+    this.noiseBurst(0.9, 0.7, 'lowpass', 900, 0.5, 0, 0.8, 90);
+    this.noiseBurst(0.12, 0.5, 'highpass', 1500, 0.6, 0, 0.4);
+    for (let i = 0; i < 5; i++) this.click(0.12, rand(900, 2600), rand(0.25, 0.8));
+  },
+  bird() { const f = rand(2400, 3400);
+    this.tone(f, 0.09, 'sine', 0.028, f * 1.35);
+    this.tone(f * 1.1, 0.08, 'sine', 0.024, f * 0.85, 0.13); },
   update(dt) {
     if (!this.ctx) return;
+    const t = this.ctx.currentTime;
     const driving = player.inCar && G.started && !G.dead;
     if (driving) {
       const sp = Math.abs(player.inCar.speed), top = player.inCar.topSpeed || 42;
       const gearSpan = top / 5, gear = Math.min(4, Math.floor(sp / gearSpan));
+      if (gear !== this.gear) { this.gear = gear; if (sp > 4) this.click(0.07, 1300); } // shift clunk
       const rpm01 = clamp((sp - gear * gearSpan) / gearSpan, 0, 1);
       const throttle = (keys.KeyW || keys.ArrowUp) ? 1 : 0;
       const rpm = 0.16 + rpm01 * 0.84 + throttle * 0.08;
       const base = 42 + rpm * (player.inCar.kind === 'supercar' ? 190 : 150);
-      const t = this.ctx.currentTime;
       this.engine.frequency.setTargetAtTime(base, t, 0.045);
       this.eng2.frequency.setTargetAtTime(base * 1.5 + 3, t, 0.045);
       this.engSub.frequency.setTargetAtTime(base / 2, t, 0.045);
+      this.engWhine.frequency.setTargetAtTime(500 + rpm * 2400, t, 0.08); // turbo spool
       this.engFilter.frequency.setTargetAtTime(320 + rpm * 2600 + throttle * 700, t, 0.06);
-      this.engineGain.gain.setTargetAtTime(0.055 + rpm * 0.075 + throttle * 0.035, t, 0.07);
-      // exhaust pops on decel / downshift
-      if (sp < this.lastSpeed - 6 && sp > 8 && G.elapsed > this.popAt) {
-        this.popAt = G.elapsed + rand(0.14, 0.4); this.pop();
+      this.engineGain.gain.setTargetAtTime(0.05 + rpm * 0.07 + throttle * 0.032, t, 0.07);
+      if (sp < this.lastSpeed - 6 && sp > 8 && G.elapsed > this.popAt) { // exhaust crackle
+        this.popAt = G.elapsed + rand(0.12, 0.35);
+        this.noiseBurst(0.05, 0.2, 'bandpass', rand(600, 1100), 1.4, 0, 0.3);
       }
       this.lastSpeed = sp;
     } else {
-      this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.09);
+      this.engineGain.gain.setTargetAtTime(0, t, 0.09);
       this.lastSpeed = 0;
     }
-    const sirenOn = G.wanted > 0 && police.some(p => p.active) && !G.dead;
-    this.sirenGain.gain.setTargetAtTime(sirenOn ? 0.028 : 0, this.ctx.currentTime, 0.2);
+    // siren: volume + pitch from nearest active cop (closing = louder/higher)
+    let nearest = 1e9;
+    for (const p of police) if (p.active) nearest = Math.min(nearest, p.pos.distanceTo(player.pos));
+    const sirenOn = G.wanted > 0 && nearest < 400 && !G.dead;
+    if (sirenOn) {
+      const closeness = clamp(1 - nearest / 190, 0, 1);
+      const approach = clamp((this.sirenDist - nearest) * 0.012, -0.09, 0.09); // doppler bend
+      this.sirenGain.gain.setTargetAtTime(0.006 + closeness * closeness * 0.075, t, 0.15);
+      this.siren.frequency.setTargetAtTime(820 * (1 + approach), t, 0.2);
+    } else this.sirenGain.gain.setTargetAtTime(0, t, 0.25);
+    this.sirenDist = nearest;
+    // ambience: waves near the beach, birds by day, city wash indoors muffled
+    const beach01 = clamp((player.pos.x - 120) / 90, 0, 1);
+    this.waveGain.gain.setTargetAtTime(beach01 * 0.05, t, 0.6);
+    this.ambGain.gain.setTargetAtTime(G.inside ? 0.006 : 0.016, t, 0.6);
+    if (G.started && !isNight() && G.elapsed > this.birdAt) {
+      this.birdAt = G.elapsed + rand(3.5, 10);
+      if (Math.random() < 0.75) this.bird();
+    }
   },
 };
 
@@ -1193,7 +1645,7 @@ const els = { money: $('money'), health: $('healthfill'), clock: $('clock'), sta
   prompt: $('prompt'), speedo: $('speedo'), speed: $('speed'), objective: $('objective'), toast: $('toast'),
   phone: $('phone'), crosshair: $('crosshair'), bustWrap: $('bustWrap'), bustFill: $('bustFill'),
   wasted: $('wasted'), wastedText: $('wastedText'), net: $('netStatus'), quality: $('qualityBtn'),
-  fps: $('fps'), hitmarker: $('hitmarker') };
+  fps: $('fps'), hitmarker: $('hitmarker'), fade: $('fade') };
 let toastTimer = 0;
 function toast(text, ms = 2400) {
   els.toast.textContent = text; els.toast.style.opacity = 1;
@@ -1223,6 +1675,8 @@ function damage(n, cause) {
 function die(word) {
   if (G.dead) return;
   G.dead = true;
+  if (G.robbery) { G.robbery.target.handsUp = false; G.robbery = null; }
+  G.inside = null; AudioSys.alarm(false);
   els.wastedText.textContent = word; els.wasted.style.display = 'flex';
   AudioSys.beep(220, 1.1, 'sawtooth', 0.14, 55);
   const fine = word === 'BUSTED' ? Math.min(250, Math.round(G.money * 0.1)) : Math.min(150, Math.round(G.money * 0.06));
@@ -1255,6 +1709,7 @@ const keys = {};
 let camYaw = Math.PI, camPitch = 0.3, camDist = 7.6;          // smoothed (rendered)
 let camYawT = Math.PI, camPitchT = 0.3, camDistT = 7.6;       // input targets
 let dragging = false, dragMoved = 0, lastX = 0, lastY = 0;
+let mouseButtons = 0; // bitmask: 1=LMB 2=RMB 4=MMB, synced from e.buttons on EVERY mouse event
 let pointerLocked = false, lockDenied = false, lockFailures = 0, lastMouseAt = -9;
 let jumpQueued = false, driveThrottle = 0, driveSteer = 0;
 function setCamYaw(yaw, pitch) { camYaw = camYawT = yaw; if (pitch != null) camPitch = camPitchT = pitch; }
@@ -1280,13 +1735,13 @@ function tryPointerLock() {
 document.addEventListener('pointerlockchange', () => {
   pointerLocked = document.pointerLockElement === renderer.domElement;
   if (pointerLocked) lockFailures = 0;
-  else { aiming = false; mouseDown = false; dragging = false; } // Esc released the mouse
+  else if (!mouseButtons) { aiming = false; mouseDown = false; dragging = false; } // Esc released the mouse (keep state if buttons still physically held; mousemove re-syncs)
 });
 document.addEventListener('pointerlockerror', () => {
   if (++lockFailures >= 3) lockDenied = true; // e.g. iframe without permission: drag+shoot mode
 });
 const touchAxis = { x: 0, y: 0 };
-function clearKeys() { for (const k in keys) keys[k] = false; dragging = false; aiming = false; mouseDown = false; touchAxis.x = touchAxis.y = 0; }
+function clearKeys() { for (const k in keys) keys[k] = false; dragging = false; aiming = false; mouseDown = false; mouseButtons = 0; touchAxis.x = touchAxis.y = 0; }
 addEventListener('contextmenu', e => e.preventDefault());           // right-click camera, no Windows menu
 document.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('blur', clearKeys);
@@ -1297,7 +1752,11 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (!G.started || G.dead) return;
-  if (e.code === 'KeyE') toggleCar();
+  if (e.code === 'KeyE') {
+    const spot = player.inCar ? null : nearestProperty();
+    if (!player.inCar && (insideTarget() || spot?.type === 'store' || spot?.type === 'bank')) interact();
+    else toggleCar();
+  }
   if (e.code === 'KeyM') togglePhone();
   if (e.code === 'KeyF') interact();
   if (e.code === 'KeyH') AudioSys.horn();
@@ -1312,34 +1771,47 @@ addEventListener('keydown', e => {
   if (e.code === 'Enter') openChat();
 });
 addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Tab') closeWheel(true); });
-addEventListener('pointerdown', e => {
+// AIM+SHOOT ROOT CAUSE (Kevin: "when i aim i cannot shoot"): Pointer Events only
+// fire pointerdown for the FIRST button pressed. Pressing LMB while RMB is held
+// fires NO pointerdown -- only mousedown + a buttons-bitmask change. The old
+// pointerdown-only handler therefore never saw the shot while aiming. Fix: sync
+// state from e.buttons on pointerdown/mousedown/mouseup/mousemove and derive
+// press EDGES from the bitmask (dedupe: pointerdown+mousedown for one press = one edge).
+function syncMouseButtons(e) {
   if (!G.started || G.dead) return;
-  if (e.target !== renderer.domElement) return; // HUD buttons/menus keep their clicks
+  if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return; // touch has its own controls
+  if (!pointerLocked && e.target !== renderer.domElement) return; // HUD buttons/menus keep clicks
   try { AudioSys.init(); AudioSys.ctx?.resume?.(); } catch { /* audio never blocks shooting */ }
-  const isMouse = e.pointerType === 'mouse' || e.pointerType === 'pen' || !e.pointerType;
-  if (isMouse && !pointerLocked && !lockDenied && !wheelOpen && !menuOpen &&
-      els.phone.style.display !== 'block') {
-    tryPointerLock(); // this click captures the mouse (GTA-style); it does not fire
-    if (e.button === 2) aiming = true;
-    return;
-  }
-  if (e.button === 2) aiming = true;                 // hold right = over-shoulder aim
-  if (e.button === 0) {
-    mouseDown = true;
-    if (!player.inCar && !wheelOpen && !menuOpen) shoot(); // left click fires, aiming optional
-  }
-  if (!pointerLocked && isMouse && (e.button === 0 || e.button === 2 || e.button === 1)) {
+  const prev = mouseButtons;
+  mouseButtons = e.buttons | 0;
+  const leftEdge = (mouseButtons & 1) && !(prev & 1);
+  const rightEdge = (mouseButtons & 2) && !(prev & 2);
+  aiming = !!(mouseButtons & 2);            // hold right = over-shoulder aim
+  mouseDown = !!(mouseButtons & 1);         // hold left = auto fire (checked in frame())
+  if (!pointerLocked && mouseButtons && (e.type === 'pointerdown' || e.type === 'mousedown')) {
     dragging = true; dragMoved = 0; lastX = e.clientX; lastY = e.clientY; // drag fallback
-    try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* noop */ }
+    if (e.pointerId != null) try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* noop */ }
   }
-}, true);
-addEventListener('pointerup', e => {
-  if (e.button === 2) aiming = false;
-  if (e.button === 0) mouseDown = false;
-  if (e.button === 0 || e.button === 2 || e.button === 1) dragging = false;
-});
-addEventListener('pointercancel', () => { dragging = false; aiming = false; mouseDown = false; });
+  if (!mouseButtons) dragging = false;
+  const menusClosed = !wheelOpen && !menuOpen && els.phone.style.display !== 'block';
+  const needsLock = !pointerLocked && !lockDenied && menusClosed &&
+    typeof matchMedia !== 'undefined' && matchMedia('(pointer: fine)').matches;
+  if (rightEdge && needsLock) tryPointerLock(); // aiming click also captures the mouse
+  if (leftEdge) {
+    if (needsLock && !aiming) { tryPointerLock(); mouseDown = false; return; } // capture click doesn't fire (hip only)
+    // LMB while RMB held (aiming) ALWAYS fires, locked or not -- this was the bug.
+    if (!player.inCar && menusClosed) shoot();
+  }
+}
+addEventListener('pointerdown', syncMouseButtons, true);
+addEventListener('mousedown', syncMouseButtons, true);   // fires for 2nd button while 1st held
+addEventListener('mouseup', syncMouseButtons, true);
+addEventListener('pointerup', e => { if (!e.pointerType || e.pointerType === 'mouse' || e.pointerType === 'pen') syncMouseButtons(e); }, true);
+addEventListener('pointercancel', () => { dragging = false; aiming = false; mouseDown = false; mouseButtons = 0; });
 addEventListener('pointermove', e => {
+  if (G.started && !G.dead && (!e.pointerType || e.pointerType === 'mouse') &&
+      (e.buttons | 0) !== mouseButtons && (pointerLocked || e.target === renderer.domElement))
+    syncMouseButtons(e); // bitmask changed without a down/up we saw (e.g. lock transition)
   if (pointerLocked && G.started && !G.dead) { // mouse orbits camera, no dragging
     camYawT -= e.movementX * 0.0022;
     camPitchT = clamp(camPitchT + e.movementY * 0.0018, -0.42, 1.25);
@@ -1459,7 +1931,7 @@ function enterCar() {
   driveThrottle = driveSteer = 0;
   setCamYaw(car.heading + Math.PI, 0.34); camDistT = Math.max(camDistT, 13);
   els.speedo.style.display = 'block'; els.phone.style.display = 'none';
-  AudioSys.beep(520, 0.09, 'square', 0.08);
+  AudioSys.carDoor();
 }
 function exitCar(silent) {
   const car = player.inCar; if (!car) return;
@@ -1469,7 +1941,7 @@ function exitCar(silent) {
   collide(player.pos, 0.55);
   player.group.visible = true; els.speedo.style.display = 'none';
   player.heading = car.heading;
-  if (!silent) AudioSys.beep(390, 0.09, 'square', 0.08);
+  if (!silent) AudioSys.carDoor();
 }
 function policeNear(dist) { return police.some(p => p.active && p.pos.distanceTo(player.pos) < dist); }
 function isNight() { const h = G.minutes / 60; return h < 6.2 || h > 19.2; }
@@ -1538,6 +2010,9 @@ function updateOnFoot(dt) {
     player.heading += clamp(angDiff(headingTarget, player.heading), -turnRate * dt, turnRate * dt);
   }
   player.walkPhase += dt * player.speed * 1.55;
+  { const stepIdx = Math.floor(player.walkPhase / Math.PI); // footstep each half-cycle
+    if (stepIdx !== updateOnFoot._step) { updateOnFoot._step = stepIdx;
+      if (player.grounded && player.speed > 1.2) AudioSys.footstep(player.speed > 6.2); } }
   player.aiming = aiming;
   animateWalk(player, player.walkPhase,
     player.grounded ? (player.speed > 6 ? 1.25 : player.speed > 0.4 ? 0.85 : 0) : 0.35, false);
@@ -1794,7 +2269,7 @@ function updatePolice(dt) {
   // bust meter
   const playerSpeed = player.inCar ? Math.abs(player.inCar.speed) : player.speed;
   const copClose = police.some(p => p.active && p.pos.distanceTo(player.pos) < 9.5);
-  if (G.wanted > 0 && copClose && playerSpeed < 3.2 && !G.dead) {
+  if (G.wanted > 0 && copClose && playerSpeed < 3.2 && !G.dead && !G.inside) {
     G.bust += dt / 3.2;
     if (G.bust >= 1) { G.bust = 0; die('BUSTED'); }
   } else G.bust = Math.max(0, G.bust - dt * 0.5);
@@ -1860,34 +2335,122 @@ function nearestProperty() {
   }
   return best;
 }
-function startRobbery(target) {
-  if (player.inCar) { toast('Get out of the car to rob'); return; }
+function insideTarget() {
+  if (player.inCar) return null;
+  for (const t of [...STORES, BANK]) {
+    const r = t.insideRect;
+    if (r && player.pos.x > r.minX && player.pos.x < r.maxX &&
+        player.pos.z > r.minZ && player.pos.z < r.maxZ) return t;
+  }
+  return null;
+}
+function fadeTeleport(pos, heading, camYawVal) {
+  if (els.fade) { els.fade.style.opacity = 1; }
+  setTimeout(() => {
+    player.pos.set(pos.x, 0, pos.z); player.velX = player.velZ = 0; player.vy = 0; player.grounded = true;
+    player.heading = heading; setCamYaw(camYawVal, 0.3);
+    player.group.position.copy(player.pos);
+    if (els.fade) els.fade.style.opacity = 0;
+  }, 180);
+}
+function enterInterior(target) {
+  AudioSys.carDoor(); // door whoosh/thunk stand-in
+  fadeTeleport(target.entry, Math.PI / 2, -Math.PI / 2); // step in, facing the counter
+  toast(target.kind === 'bank'
+    ? '🏦 Inside the bank — aim your gun at a teller to rob it'
+    : `Inside ${target.name} — aim your gun at the clerk to rob it`, 3400);
+}
+function exitInterior(target) {
+  if (G.robbery?.target === target) endRobbery(false);
+  fadeTeleport(target.door, -Math.PI / 2, Math.PI / 2);
+}
+function startRobbery(target, viaAim) {
+  if (!target || G.robbery || G.dead || player.inCar) return;
+  if (insideTarget() !== target) { toast(`Go inside ${target.name} first (F at the door)`); return; }
+  if (curWeapon().melee) { toast('Pull a gun first — Tab weapon wheel'); return; }
   if (G.elapsed < target.cooldownUntil) { toast(`${target.name} was just robbed — come back later`); return; }
-  G.robbery = { target, t: 0 };
+  const total = Math.round(rand(target.payout[0], target.payout[1]));
+  G.robbery = { target, t: 0, total, paid: 0, cashAt: 0 };
+  target.handsUp = true;
+  if (target.bag) { target.bag.visible = true; target.bag.scale.setScalar(target.kind === 'bank' ? 0.7 : 0.45); }
   commitCrime(target.stars, `Robbing ${target.name}`);
-  toast(`🔫 Robbing ${target.name} — stay in the marker!`, 2600);
-  AudioSys.beep(220, 0.3, 'square', 0.14, 440);
-  if (target.clerk) target.clerk.armL.rotation.x = -2.6, target.clerk.armR.rotation.x = -2.6; // hands up
+  AudioSys.alarm(true); AudioSys.cash();
+  toast(`🔫 ${target.kind === 'bank' ? 'Tellers' : 'Clerk'} hands up — grabbing the cash, stay at the counter!`, 3000);
+}
+function endRobbery(complete) {
+  const r = G.robbery; if (!r) return;
+  G.robbery = null;
+  r.target.handsUp = false;
+  r.target.cooldownUntil = G.elapsed + (complete ? 150 : 60);
+  AudioSys.alarm(false);
+  if (r.target.bag) setTimeout(() => { if (!G.robbery) r.target.bag.visible = false; }, 2500);
+  if (complete) toast(`💰 Got $${r.paid.toLocaleString()} — get out and lose the cops!`, 3200);
+  else if (r.paid > 0) toast(`Robbery cut short — kept $${r.paid.toLocaleString()}`, 2600);
+  else toast('Robbery abandoned!');
+  refreshHUD(); persist();
 }
 function updateRobbery(dt) {
+  G.inside = insideTarget();
+  // clerk/teller hands-up pose + sliding doors for every interior
+  for (const t of [...STORES, BANK]) {
+    const up = !!t.handsUp;
+    for (const c of t.clerks || []) {
+      const targetX = up ? -2.75 : -0.15;
+      c.armL.rotation.x += (targetX - c.armL.rotation.x) * damp(9, dt);
+      c.armR.rotation.x += (targetX - c.armR.rotation.x) * damp(9, dt);
+      c.armL.rotation.z += ((up ? 0.5 : 0.08) - c.armL.rotation.z) * damp(9, dt);
+      c.armR.rotation.z += ((up ? -0.5 : -0.08) - c.armR.rotation.z) * damp(9, dt);
+      if (c.foreL) c.foreL.rotation.x += ((up ? -0.25 : -0.3) - c.foreL.rotation.x) * damp(9, dt);
+      if (c.foreR) c.foreR.rotation.x += ((up ? -0.25 : -0.3) - c.foreR.rotation.x) * damp(9, dt);
+    }
+    if (t.doors) {
+      const doorWorldX = t.kind === 'bank' ? t.x - 8.35 : t.x - 7.05;
+      const near = Math.abs(player.pos.x - doorWorldX) < 4.2 && Math.abs(player.pos.z - t.z) < 3.2 && !player.inCar;
+      for (const d of t.doors) {
+        const targetZ = d.closedZ + (near ? d.sd * 1.45 : 0);
+        d.mesh.position.z += (targetZ - d.mesh.position.z) * damp(10, dt);
+      }
+    }
+  }
   const r = G.robbery;
   $('robWrap').style.display = r ? 'block' : 'none';
-  if (!r) return;
-  if (player.pos.distanceTo(r.target.door) > 8 || player.inCar || G.dead) {
-    G.robbery = null; toast('Robbery abandoned!'); return;
+  if (!r) {
+    // aim a gun at the clerk/tellers inside -> robbery starts (GTA-style)
+    const t = G.inside;
+    if (t && aiming && !curWeapon().melee && G.elapsed >= t.cooldownUntil) {
+      const dx = t.clerkPos.x - player.pos.x, dz = t.clerkPos.z - player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      const fx = -Math.sin(camYawT), fz = -Math.cos(camYawT); // camera forward
+      if (dist < 17 && dist > 0.1 && (dx * fx + dz * fz) / dist > 0.82) startRobbery(t, true);
+    }
+    return;
   }
+  if (G.dead || player.inCar || G.inside !== r.target) { endRobbery(false); return; }
   r.t += dt;
-  $('robFill').style.width = clamp(r.t / r.target.hold * 100, 0, 100) + '%';
-  if (r.t >= r.target.hold) {
-    const payout = Math.round(rand(r.target.payout[0], r.target.payout[1]));
-    r.target.cooldownUntil = G.elapsed + 150;
-    G.robbery = null;
-    addMoney(payout, `💰 ${r.target.name} robbed`);
-    toast('🚨 Alarm! Lose the cops!', 2600);
+  // cash pays out over the hold time; leaving early keeps what you grabbed
+  const shouldHave = Math.floor(r.total * clamp(r.t / r.target.hold, 0, 1));
+  if (shouldHave > r.paid) {
+    G.money += shouldHave - r.paid; r.paid = shouldHave; refreshHUD();
   }
+  if (G.elapsed > r.cashAt) { r.cashAt = G.elapsed + 0.5; AudioSys.cash(); }
+  if (r.target.bag) {
+    const base = r.target.kind === 'bank' ? 1.5 : 1;
+    r.target.bag.scale.setScalar(base * (0.45 + 0.55 * clamp(r.t / r.target.hold, 0, 1)));
+  }
+  $('robFill').style.width = clamp(r.t / r.target.hold * 100, 0, 100) + '%';
+  const robLabel = $('robWrap').firstChild;
+  if (robLabel) robLabel.textContent = `💰 GRABBING CASH $${r.paid.toLocaleString()} — STAY AT THE COUNTER `;
+  if (r.t >= r.target.hold) endRobbery(true);
 }
 function interact() {
   if (menuOpen) { closeMenu(); return; }
+  const inside = insideTarget();
+  if (inside) {
+    const nearDoor = player.pos.x < inside.insideRect.minX + 2.6 && Math.abs(player.pos.z - inside.z) < 2.8 && Math.sin(player.heading) < -0.35;
+    if (nearDoor && !G.robbery) { exitInterior(inside); return; }
+    startRobbery(inside); // F at the counter also starts it (gun required)
+    return;
+  }
   const spot = nearestProperty();
   if (!spot) { useGarage(); return; }
   if (spot.type === 'dealer') { openDealer(); return; }
@@ -1903,7 +2466,7 @@ function interact() {
     } else toast(`${h.name} costs $${h.price.toLocaleString()} — you have $${Math.round(G.money).toLocaleString()}`);
     return;
   }
-  startRobbery(spot.ref); // store or bank
+  enterInterior(spot.ref); // store or bank: step inside, then aim at the clerk
 }
 // owned houses: hide markers
 for (const h of HOUSES) if (G.houses.includes(h.idx)) h.marker.visible = false;
@@ -2077,9 +2640,7 @@ function reload() {
   const take = Math.min(w.mag - a.mag, a.reserve);
   a.mag += take; a.reserve -= take; refreshHUD(); persist();
   reloadTimer = 0.9; // posePlayer plays the mag-change animation
-  AudioSys.beep(620, 0.07, 'square', 0.12);
-  setTimeout(() => AudioSys.beep(880, 0.07, 'square', 0.12), 150);
-  setTimeout(() => AudioSys.beep(1150, 0.09, 'square', 0.14), 320); // slide rack
+  AudioSys.reloadSfx();
   slideAnim = 1;
 }
 function explodeCar(car) {
@@ -2088,7 +2649,7 @@ function explodeCar(car) {
   spawnParticles(_tmpV.set(car.pos.x, 1.2, car.pos.z), 46, 0xff7a2a, 9, 1.1, 0.42, -2, 8);
   spawnParticles(_tmpV.set(car.pos.x, 1.6, car.pos.z), 30, 0x2b2f36, 4, 2.6, 0.55, 2.2, 4);
   spawnParticles(_tmpV.set(car.pos.x, 1, car.pos.z), 22, 0xffd23f, 13, 0.55, 0.16, -9, 7);
-  AudioSys.crash(true); AudioSys.pop();
+  AudioSys.boom();
   car.paint.color.set(0x14161a); car.paint.roughness = 0.95; car.paint.clearcoat = 0;
   toast('💥 Car exploded!');
   const d = car.pos.distanceTo(player.pos);
@@ -2153,7 +2714,8 @@ function shoot() {
   camPitchT = clamp(camPitchT - gunKick * 0.016, -0.42, 1.25);
   camYawT += rand(-1, 1) * gunKick * 0.004;
   bloom = Math.min(0.05, bloom + (w.id === 'smg' ? 0.006 : 0.01));
-  AudioSys.shot(w.id === 'rifle');
+  AudioSys.shot(w.id);
+  if (G.inside && !G.robbery) startRobbery(G.inside, true); // firing inside = robbery starts
   if (playerGun?.muzzle) playerGun.muzzle.getWorldPosition(_muzzlePos);
   else _muzzlePos.copy(player.pos).setY(1.5);
   spawnParticles(_muzzlePos, 1, 0xd8a83a, 1.6, 0.8, 0.045, -9, 2.4); // shell casing
@@ -2563,13 +3125,17 @@ function frame() {
     }
     let prompt = '';
     const spot = nearestProperty();
+    if (G.inside) prompt = G.robbery ? '💰 Grabbing cash — stay at the counter!'
+      : G.elapsed < G.inside.cooldownUntil ? `${G.inside.name} — recently robbed · F at door to leave`
+      : `Aim your gun at the ${G.inside.kind === 'bank' ? 'tellers' : 'clerk'} to rob · F at door to leave`;
+    else
     if (spot?.type === 'dealer') prompt = 'Press F — 🏎 Vice Bay Motors (buy supercars)';
     else if (spot?.type === 'house') prompt = G.houses.includes(spot.ref.idx)
       ? `Press F — 🏠 ${spot.ref.name} (heal + set respawn)`
       : `Press F — buy ${spot.ref.name} ($${spot.ref.price.toLocaleString()})`;
     else if (spot?.type === 'store' || spot?.type === 'bank')
-      prompt = G.elapsed < spot.ref.cooldownUntil ? `${spot.ref.name} — recently robbed, come back later`
-        : `Press F — 🔫 ROB ${spot.ref.name.toUpperCase()}`;
+      prompt = G.elapsed < spot.ref.cooldownUntil ? `Press F — enter ${spot.ref.name} (recently robbed)`
+        : `Press F — enter ${spot.ref.name} 🔫`;
     else if (!player.inCar && nearestCar()) prompt = 'Press E to enter car';
     else if (player.pos.distanceToSquared(GARAGE_MARKER) < 81)
       prompt = player.inCar ? 'Press F — repair + respray ($150)' : 'Press F — buy ammo ($60)';

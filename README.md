@@ -21,7 +21,7 @@ Progress (money, ammo, jobs done, quality) saves in your browser (localStorage).
 | Mouse | Orbit camera — click captures the mouse (pointer lock), Esc releases; drag is the fallback if lock is unavailable |
 | Scroll | Camera zoom |
 | M | Job phone (taxi / delivery / race) |
-| F | At Vice Bay Customs: repair + respray $150 (in car) / buy ammo $60 (on foot) |
+| F / E | Enter/exit stores + bank · buy houses/cars · at Vice Bay Customs: repair + respray $150 (in car) / buy ammo $60 (on foot) |
 | Hold right mouse | Over-shoulder aim (strafe/backpedal speeds, tighter FOV) |
 | Left click | Shoot along the crosshair (hip fire is less accurate; spread blooms) |
 | R | Reload |
@@ -98,8 +98,9 @@ command, output `.`.
   gunshot/pickups), quality toggle, day/night cycle ✅
 
 Honest limits: graphics are stylized-realistic (procedural textures, gradient
-sky, reflections) — not photoreal. No enterable interiors, no shared NPCs in
-multiplayer, missions are marker-to-marker.
+sky, reflections) — not photoreal. Store/bank interiors are enterable; houses
+and the dealership are not. No shared NPCs in multiplayer, missions are
+marker-to-marker.
 
 ## Architecture
 - Static site: `index.html` + `js/main.js` (Three.js pinned via importmap
@@ -116,8 +117,10 @@ multiplayer, missions are marker-to-marker.
 - **Vice Bay Motors dealership** (pink 🏎 minimap icon, oceanfront): press **F** at the marker,
   buy cars ($3,500–$12,500); owned cars spawn on the lot free forever after.
 - **Houses** (green ⌂ icons): press **F** to buy ($3,200–$9,800). Owned home = heal + respawn point, saved.
-- **Robbery** ($ / 🏦 icons): press **F** at a store/bank marker, stay in the marker while the bar
-  fills. Stores pay ~$450–$1,100 (3★), the bank ~$1,800–$3,200 (5★). 150s cooldown per target.
+- **Robbery** ($ / 🏦 icons): press **F**/**E** at a store/bank door to go **inside**, then aim
+  your gun at the clerk/tellers — hands go up, the alarm trips, and cash pays out while you stay
+  at the counter (leave early, keep what you grabbed). Stores pay ~$450–$1,100 (3★), the bank
+  ~$1,800–$3,200 (5★). 150s cooldown per target.
 - **Weapon wheel**: hold **Tab**, move mouse, release to equip (or keys **1–5**):
   fists, pistol, SMG (auto), rifle (auto), bat. Hold right mouse to aim, left click fires
   (clicking also fires from the hip). Detailed gun model, slide rack, recoil, tracers, shell casings.
@@ -155,3 +158,34 @@ multiplayer, missions are marker-to-marker.
   corners in traffic lanes; blocks now sit between roads.
 - Honest ceiling unchanged: procedural Three.js, stylized-realistic, not
   photoreal. Gun pose/camera feel still needs a real playtest to judge.
+
+## Update: aim fix, interiors, de-blockify, sound (2026-12-19, local — not yet pushed)
+
+- **Aim + shoot fix**: Pointer Events don't fire `pointerdown` for a second
+  button while the first is held, so LMB-while-aiming never registered. Mouse
+  state now syncs from the `e.buttons` bitmask on mousedown/mouseup/mousemove
+  and press edges are derived from it — hold right mouse to aim, left click
+  fires, every time. Hip fire unchanged.
+- **Enterable store + bank interiors**: hollow shells with sliding glass doors
+  (walk in, or **F**/**E** at the marker to step inside). Store: aisles,
+  fridges, register, clerk. Bank: teller counter + 3 tellers, vault door,
+  queue ropes, marble floor. Aim a gun at the clerk/tellers → hands up,
+  alarm, wanted stars, cash pays out over time into a money bag on the
+  counter; leaving early keeps the partial take.
+- **De-blockify**: facade textures gained pilasters, floor bands, framed
+  windows with mullions/curtains/plants, grime streaks and parapet lines;
+  buildings got setback upper tiers, rounded corner pilasters, instanced
+  balconies/awnings/roof water towers, and fake contact-AO discs; plus
+  instanced round trees, bollards, trash cans, planters, and reflective road
+  puddles. Almost all of it is InstancedMesh — a dozen extra draw calls, not
+  thousands. Honest ceiling unchanged: code-built procedural geometry will
+  read stylized-realistic, never GTA 6 photoreal, without real model/texture
+  assets; this pass attacks flat silhouettes and flat shading, which is most
+  of the "boxy" read.
+- **Sound overhaul**: master compressor (no clipping), generated-impulse
+  reverb; per-weapon gunshots (crack + body + thump + cycle + echo, indoor
+  slap inside), reload clicks, footsteps, car doors, crash crunch + glass,
+  explosion rumble, cash register, robbery alarm, siren volume/doppler by
+  nearest cop, engine turbo whine + shift clunks + exhaust crackle, and
+  ambience (city wash, surf near the beach, daytime birds). Still zero audio
+  files — all WebAudio synth.
