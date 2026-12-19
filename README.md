@@ -17,7 +17,19 @@ Progress (money, ammo, jobs done, quality) saves in your browser (localStorage).
 | W A S D / Arrows | Move / drive (A = left, D = right) |
 | Shift | Sprint (slight FOV kick) |
 | E | Enter / exit car (traffic cars can be carjacked!) |
-| Space | Jump on foot / handbrake-drift in car |
+| Space | Jump / vault over cars & low obstacles on foot · handbrake-drift in car |
+| C | Crouch (slower, harder for officers to hit) |
+| G | Ragdoll flop (big hits also knock you down) |
+| X | Kick (LMB with fists = punch/shove) |
+| V | First-person toggle |
+| Hold Q | Aim grenade arc, release to throw (Shift+Q = bottle) |
+| B | Bandage (+45 health over 3s, interrupted by damage) |
+| T | Talk to a nearby pedestrian |
+| H | Emote menu on foot · horn in a car |
+| Tab (tap) | Full map — click to set a waypoint, purple GPS route on minimap |
+| Tab (hold) | Weapon wheel |
+| P / N / Esc | Pause map + controls |
+| ~ (backquote) | Sandbox spawn menu (cars, ammo, health, cash, clear heat) |
 | Mouse | Orbit camera — click captures the mouse (pointer lock), Esc releases; drag is the fallback if lock is unavailable |
 | Scroll | Camera zoom |
 | M | Job phone (taxi / delivery / race) |
@@ -25,18 +37,27 @@ Progress (money, ammo, jobs done, quality) saves in your browser (localStorage).
 | Hold right mouse | Over-shoulder aim (strafe/backpedal speeds, tighter FOV) |
 | Left click | Shoot along the crosshair (hip fire is less accurate; spread blooms) |
 | R | Reload |
-| H | Horn |
-| T | Skip time 3 hours |
 | O / QUALITY button | Graphics quality High → Medium → Low (auto-quality also steps down/up with FPS) |
-| ` (backquote) or F2 | Toggle FPS counter |
+| F2 | Toggle FPS counter |
 | Enter | Chat (multiplayer only) |
 | Touch | Left joystick, GAS/BRK/E/JOB buttons, drag right side for camera |
 
-### The city
-- **Wanted system:** carjacking, hitting pedestrians, reckless driving, shooting
-  and ramming police raise your stars. Police chase, ram, and bust you if you
-  stop near them. Lay low far away to cool down, or respray at the garage.
-  WASTED = hospital bill, BUSTED = fine.
+### The city (760u map, ~3.3x the old playable area)
+- **Districts:** Downtown core, **Palmetto Suburbs** (west), **Portside
+  Industrial** (south, warehouses + containers), **Heron Hills Park** (north,
+  hills + lakes), **Vice Bay Beach** (full-length east coast), and a curved
+  **ring highway** around the land side. District name shows bottom-right;
+  the skyline + causeway bridge sit across the bay.
+- **Wanted system (rebalanced):** police follow roads, brake for corners,
+  collide with buildings, and cap their closing speed — at low stars they
+  block/pit instead of ramming; capped ram damage only at 4-5 stars. On foot
+  they stop at a standoff, **get out, strafe/cover and shoot in bursts**
+  (6 damage/hit ≈ 17 hits to kill, less with armor/cover/crouch/regen).
+  Bust only happens stopped next to an officer on foot. Break line of sight
+  or open a gap and stars decay. Armor (blue) + health (green) pickups and
+  minimap arcs; health regens after 7s without damage.
+- **Map:** circular minimap (health/armor arcs) + Tab-tap/P/N/Esc full map
+  with click waypoint and GPS route. M stays the job phone.
 - **Jobs (M):** taxi fares, delivery runs, checkpoint races — follow the gold
   marker / `$` minimap blip, beat the timer, get paid.
 - **Garage:** cyan marker in the southwest — repair, respray (cuts heat), ammo.

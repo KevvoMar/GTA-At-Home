@@ -8,20 +8,37 @@
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0b1622;font-family:Arial,Helvetica,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;touch-action:none}
   #game{position:fixed;inset:0;z-index:0} canvas.webgl{display:block;position:fixed;inset:0;z-index:0}
   #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
-  #stats{position:absolute;top:12px;right:16px;text-align:right;text-shadow:0 2px 6px #000}
-  #stars{font-size:26px;letter-spacing:3px;color:#ffd23f;min-height:30px;text-shadow:0 0 8px #000}
-  #money{font-size:28px;font-weight:800;color:#7dff8a;letter-spacing:1px}
-  #healthbar{width:190px;height:12px;background:rgba(0,0,0,.55);border:2px solid rgba(255,255,255,.75);border-radius:7px;margin:6px 0 0 auto;overflow:hidden}
-  #healthfill{height:100%;width:100%;background:linear-gradient(90deg,#ffcf3f,#ff7a3f);transition:width .25s}
-  #clock{font-size:14px;opacity:.92;margin-top:5px;font-weight:700}
-  #weapon{font-size:16px;font-weight:800;margin-top:4px;color:#ffe9a8}
-  #minimapWrap{position:absolute;left:16px;bottom:16px;width:178px;height:178px;border-radius:50%;overflow:hidden;border:3px solid rgba(255,255,255,.8);box-shadow:0 4px 18px rgba(0,0,0,.55);background:#123}
-  #minimap{width:100%;height:100%}
+  #stats{position:absolute;top:14px;right:20px;text-align:right;text-shadow:0 2px 6px #000,0 0 14px rgba(0,0,0,.45)}
+  #stars{font-size:27px;letter-spacing:4px;color:#ffd23f;min-height:32px;text-shadow:0 0 10px #000;transition:opacity .3s}
+  #money{font-size:34px;font-weight:900;color:#57e389;letter-spacing:1px;line-height:1.05;font-style:italic}
+  #clock{font-size:13px;opacity:.95;margin-top:3px;font-weight:800;letter-spacing:1.5px}
+  #weapon{font-size:19px;font-weight:900;margin-top:5px;color:#fff;letter-spacing:.5px}
+  #weapon .ammo{color:#ffe9a8} #weapon .ammo small{font-size:14px;opacity:.85}
+  #minimapWrap{position:absolute;left:18px;bottom:18px;width:196px;height:196px;border-radius:50%;box-shadow:0 6px 22px rgba(0,0,0,.6);background:#123}
+  #minimap{position:absolute;inset:9px;width:calc(100% - 18px);height:calc(100% - 18px);border-radius:50%}
+  #minimapArcs{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);pointer-events:none}
+  #minimapArcs circle{fill:none;stroke-linecap:round}
+  #arcTrack{stroke:rgba(0,0,0,.55);stroke-width:7}
+  #healthArc{stroke:#57e389;stroke-width:7;stroke-dasharray:527.8;transition:stroke-dashoffset .25s}
+  #armorArc{stroke:#3fa9ff;stroke-width:6;stroke-dasharray:477.5;transition:stroke-dashoffset .25s}
+  #district{position:absolute;right:22px;bottom:96px;text-align:right;font-size:16px;font-weight:900;letter-spacing:1.5px;text-shadow:0 2px 8px #000;color:#ffe9a8}
+  #dmgVin{position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;transition:opacity .45s;background:radial-gradient(ellipse at center,transparent 52%,rgba(200,10,20,.75) 100%)}
+  #dialogue{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);max-width:min(620px,92vw);background:rgba(4,12,20,.88);border:1px solid rgba(255,255,255,.5);border-left:5px solid #ff4fa3;border-radius:12px;padding:11px 16px;font-size:16px;font-weight:700;display:none;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+  #pause{position:fixed;inset:0;z-index:11;display:none;align-items:center;justify-content:center;background:rgba(3,10,18,.78);backdrop-filter:blur(3px)}
+  #pauseCard{display:flex;gap:20px;align-items:flex-start;background:rgba(6,16,26,.94);border:2px solid rgba(125,232,255,.65);border-radius:20px;padding:18px;max-width:96vw;max-height:94vh;overflow:auto;box-shadow:0 24px 70px rgba(0,0,0,.7)}
+  #bigmap{width:min(62vh,88vw);height:min(62vh,88vw);border-radius:14px;border:2px solid rgba(255,255,255,.55);cursor:crosshair;background:#17352a}
+  #pauseSide{width:270px;max-width:86vw}
+  #pauseSide h3{margin:0 0 2px;font-size:27px;letter-spacing:3px;color:#7de8ff;font-style:italic}
+  #pauseSide p{margin:0 0 10px;font-size:13.5px;opacity:.92;line-height:1.45}
+  #pauseSide .ctl{font-size:13px;line-height:1.75}
+  #pauseSide button{display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:12px;background:#173a56;color:#fff;font-weight:900;font-size:15px;cursor:pointer}
+  #pauseSide button:hover{background:#ff4fa3}
+  @media(max-width:820px){#pauseCard{flex-direction:column}#pauseSide{width:auto}}
   #speedo{position:absolute;right:22px;bottom:18px;text-align:right;text-shadow:0 2px 8px #000;display:none}
   #speed{font-size:52px;font-weight:900;line-height:1} #speedo small{font-size:15px;letter-spacing:3px;opacity:.9}
   #hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(0,0,0,.48);padding:7px 13px;border-radius:999px;font-size:13px;white-space:nowrap;max-width:96vw;overflow:hidden;text-overflow:ellipsis}
   #prompt{position:absolute;left:50%;top:60%;transform:translate(-50%,-50%);background:rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.65);padding:9px 16px;border-radius:10px;font-size:17px;font-weight:700;display:none;text-align:center}
-  #objective{position:absolute;left:50%;top:16px;transform:translateX(-50%);background:rgba(0,0,0,.55);border:1px solid rgba(255,210,63,.8);color:#ffe9a8;padding:8px 16px;border-radius:999px;font-weight:800;font-size:15px;display:none;white-space:nowrap}
+  #objective{position:absolute;left:50%;top:16px;transform:translateX(-50%);background:rgba(0,0,0,.62);border:1px solid rgba(255,210,63,.85);color:#ffe9a8;padding:9px 18px;border-radius:999px;font-weight:900;font-size:15.5px;display:none;white-space:nowrap;max-width:96vw;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 4px #000}
   #toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-size:30px;font-weight:900;font-style:italic;text-shadow:0 3px 0 #c2187a,0 6px 18px #000;opacity:0;transition:opacity .3s;text-align:center;pointer-events:none}
   #crosshair{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:26px;font-weight:300;display:none;text-shadow:0 0 4px #000}
   #bustWrap{position:absolute;left:50%;top:64%;transform:translateX(-50%);width:260px;display:none;text-align:center;font-weight:900;letter-spacing:2px;text-shadow:0 2px 6px #000}
@@ -44,8 +61,13 @@
   #card h2{margin:4px 0 14px;color:#7de8ff;letter-spacing:5px;font-size:clamp(13px,2.4vw,19px)}
   #card p{line-height:1.55;color:#eef7ff}.keys{font-size:13.5px;opacity:.95}
   #play{display:inline-block;border:0;cursor:pointer;font-family:inherit;margin-top:10px;background:#ff4fa3;color:#fff;font-weight:900;font-size:22px;padding:13px 42px;border-radius:999px;box-shadow:0 8px 24px rgba(255,79,163,.45)}
-  #wasted{position:fixed;inset:0;z-index:9;display:none;align-items:center;justify-content:center;background:rgba(60,0,0,.45);pointer-events:none}
-  #wasted span{font-size:clamp(52px,11vw,110px);font-weight:900;letter-spacing:14px;color:#e33;text-shadow:0 6px 30px #000}
+  #wasted{position:fixed;inset:0;z-index:9;display:none;align-items:center;justify-content:center;flex-direction:column;pointer-events:none}
+  #wasted.wasted{background:radial-gradient(ellipse at center,rgba(40,0,0,.25),rgba(70,0,0,.72));backdrop-filter:grayscale(.75)}
+  #wasted.busted{background:radial-gradient(ellipse at center,rgba(0,10,50,.25),rgba(0,16,70,.72));backdrop-filter:grayscale(.5)}
+  #wastedText{font-size:clamp(52px,11vw,118px);font-weight:900;letter-spacing:16px;text-shadow:0 6px 34px #000;animation:wastedIn 1.6s ease-out}
+  #wasted.wasted #wastedText{color:#e33} #wasted.busted #wastedText{color:#5db4ff}
+  #wastedSub{font-size:17px;font-weight:800;letter-spacing:2px;opacity:.92;text-shadow:0 2px 8px #000}
+  @keyframes wastedIn{from{transform:scale(1.35);opacity:0;letter-spacing:34px}to{transform:scale(1);opacity:1;letter-spacing:16px}}
   /* touch controls */
   #touch{display:none}
   body.touch #touch{display:block} body.touch #hint{display:none}
@@ -69,7 +91,7 @@
   #fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .18s;z-index:8}
   #robWrap{position:absolute;left:50%;top:56%;transform:translateX(-50%);width:300px;display:none;text-align:center;font-weight:900;letter-spacing:2px;text-shadow:0 2px 6px #000}
   #robBar{height:13px;background:rgba(0,0,0,.65);border:2px solid #fff;border-radius:8px;overflow:hidden}#robFill{height:100%;width:0;background:#ffd23f}
-  @media(max-width:700px){#hint{display:none}#minimapWrap{width:122px;height:122px;bottom:12px;left:12px}#money{font-size:21px}#healthbar{width:130px}#phone{top:150px;width:205px}#qualityBtn{top:150px}}
+  @media(max-width:700px){#hint{display:none}#minimapWrap{width:132px;height:132px;bottom:12px;left:12px}#money{font-size:23px}#phone{top:150px;width:205px}#qualityBtn{top:150px}#district{display:none}}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
@@ -80,28 +102,56 @@
 <div id="hud">
   <div id="chatBox"><div id="chatLog"></div><input id="chatInput" maxlength="120" placeholder="Chat… Enter to send, Esc to close"><div id="netStatus"></div></div>
   <button id="qualityBtn">QUALITY: HIGH</button><div id="fps">-- FPS</div>
-  <div id="stats"><div id="stars"></div><div id="money">$2,500</div><div id="healthbar"><div id="healthfill"></div></div><div id="clock">VICE BAY · 10:00</div><div id="weapon">PISTOL · 12 / 60</div></div>
+  <div id="stats"><div id="stars"></div><div id="money">$2,500</div><div id="clock">VICE BAY · 10:00</div><div id="weapon">🔫 PISTOL</div></div>
   <div id="objective"></div><div id="toast"></div><div id="crosshair">+</div><div id="hitmarker">+</div>
   <div id="wheel"></div><div id="menu"></div><div id="robWrap">💰 GRABBING CASH — STAY AT THE COUNTER <div id="robBar"><div id="robFill"></div></div></div><div id="bustWrap">BUSTED IN…<div id="bustBar"><div id="bustFill"></div></div></div>
   <div id="phone"><h3>📱 JOBS</h3><p id="phoneInfo">Pick a job. Follow the gold marker.</p>
     <button data-job="taxi">🚕 Taxi fare</button><button data-job="delivery">📦 Delivery run</button>
     <button data-job="race">🏁 Checkpoint race</button><button data-job="cancel">✕ Cancel job</button></div>
-  <div id="minimapWrap"><canvas id="minimap" width="356" height="356"></canvas></div>
+  <div id="minimapWrap"><canvas id="minimap" width="356" height="356"></canvas>
+    <svg id="minimapArcs" viewBox="0 0 196 196">
+      <circle id="arcTrack" cx="98" cy="98" r="84"></circle>
+      <circle id="healthArc" cx="98" cy="98" r="84"></circle>
+      <circle id="armorArc" cx="98" cy="98" r="76"></circle>
+    </svg></div>
+  <div id="district">Downtown Vice Bay</div>
+  <div id="dialogue"></div>
   <div id="speedo"><div id="speed">0</div><small>MPH</small></div>
   <div id="prompt">Press E to enter car</div>
-  <div id="hint">Click = capture mouse · WASD move/drive · E car · Hold right aim + left shoot · Space jump/handbrake · Tab weapons · F interact · M jobs</div>
+  <div id="hint">WASD move/drive · E car · Right-aim + Left-shoot · Space jump/vault · C crouch · V first-person · Tab map (hold = weapons) · M jobs · P pause map</div>
   <div id="touch"><div id="joy"><div id="joyKnob"></div></div>
     <button class="tbtn" id="btnE">E</button><button class="tbtn" id="btnGas">GAS</button>
     <button class="tbtn" id="btnBrake">BRK</button><button class="tbtn" id="btnPhone">JOB</button></div>
 </div>
-<div id="fade"></div>
-<div id="wasted"><span id="wastedText">WASTED</span></div>
+<div id="fade"></div><div id="dmgVin"></div>
+<div id="wasted"><div id="wastedText">WASTED</div><div id="wastedSub"></div></div>
+<div id="pause"><div id="pauseCard">
+  <canvas id="bigmap" width="760" height="760"></canvas>
+  <div id="pauseSide">
+    <h3>VICE BAY</h3>
+    <p><b>Click the map</b> to set a waypoint — the purple GPS route shows on your minimap. Right-click clears it.</p>
+    <p>🟢 health · 🔵 armor · 🟡 cars/jobs · 🔵 police · 🔴 officer on foot · 🔧 garage · ⌂ house · $ store/bank</p>
+    <div class="ctl">
+      <b>WASD</b> move/drive · <b>Shift</b> sprint · <b>E</b> car<br>
+      <b>Space</b> jump / vault · <b>C</b> crouch · <b>G</b> flop<br>
+      <b>Right mouse</b> aim · <b>Left</b> shoot/punch · <b>X</b> kick<br>
+      <b>Hold Q</b> throw (Shift+Q bottle) · <b>B</b> bandage<br>
+      <b>V</b> first-person · <b>T</b> talk · <b>H</b> emotes / horn<br>
+      <b>Tab tap</b> map · <b>Tab hold</b> weapons · <b>M</b> jobs<br>
+      <b>F</b> interact/rob · <b>R</b> reload · <b>~</b> spawn menu<br>
+      <b>P / N / Esc</b> pause map · <b>O</b> quality
+    </div>
+    <button id="resumeBtn" type="button">▶ RESUME</button>
+    <button id="clearWaypointBtn" type="button">⚑ CLEAR WAYPOINT</button>
+  </div>
+</div></div>
 <div id="overlay"><div id="card">
   <h1>GTA AT HOME</h1><h2>VICE BAY · OPEN WORLD</h2>
-  <p>Drive, work jobs, dodge the cops. Traffic, pedestrians, wanted stars, missions, a garage — the whole city is live.</p>
-  <p class="keys"><b>WASD</b> move/drive · <b>Shift</b> sprint · <b>E</b> enter/exit car · <b>Space</b> jump / handbrake<br>
-  <b>Mouse</b> camera (click captures it, <b>Esc</b> releases) · <b>Scroll</b> zoom · <b>M</b> job phone · <b>F</b> garage/repair<br>
-  <b>Hold Tab</b> weapon wheel · <b>Hold right mouse</b> aim over shoulder · <b>Left click</b> shoot · <b>R</b> reload · <b>F</b> buy / rob / garage<br>Buy houses + supercars · <b>F</b> enter stores/bank, aim at the clerk to rob (follow map icons) · <b>H</b> horn · <b>O</b> quality · <b>`</b> FPS counter · <b>Enter</b> chat (multiplayer)</p>
+  <p>Drive, work jobs, dodge the cops — downtown, suburbs, industrial port, hills park and a full-length beach. Officers get out and shoot fair; break line of sight to lose the heat.</p>
+  <p class="keys"><b>WASD</b> move/drive · <b>Shift</b> sprint · <b>E</b> enter/exit car · <b>Space</b> jump/vault · <b>C</b> crouch · <b>V</b> first-person<br>
+  <b>Mouse</b> camera · <b>Hold right</b> aim · <b>Left</b> shoot/punch · <b>X</b> kick · <b>Hold Q</b> throw grenade (Shift+Q bottle) · <b>B</b> bandage<br>
+  <b>Tab tap</b> full map + waypoint · <b>Tab hold</b> weapon wheel · <b>M</b> job phone · <b>P/Esc</b> pause · <b>T</b> talk · <b>H</b> emotes/horn · <b>~</b> spawn menu<br>
+  <b>F</b> buy / rob / garage · enter stores/bank and aim at the clerk to rob · <b>O</b> quality · <b>Enter</b> chat (multiplayer)</p>
     <p class="keys" style="opacity:.75">Multiplayer: add <b>?server=ws://host:port</b> to the URL (see README).</p>
   <button id="play" type="button">▶ CLICK TO PLAY</button>
 </div></div>

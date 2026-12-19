@@ -4,7 +4,17 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // GTA At Home — Vice Bay. Original code/assets, no build step.
 // Single-player by default; multiplayer via ?server=ws://host:port (see README).
 
-const WORLD = 360, ROAD_STEP = 60, ROAD_W = 18;
+// Playable land is ~616 x 760 (was 386 x 360): dense core city (|x|,|z| < 185),
+// suburbs west, industrial south, park/hills north, extended beach east.
+// Ocean stays east (x > 232) so the oceanfront strip keeps its geography.
+const WORLD = 760, CORE = 360, ROAD_STEP = 60, ROAD_W = 18;
+const BOUND = { minX: -378, maxX: 238, minZ: -378, maxZ: 378 }; // beach included, water excluded
+// Police fairness tuning (Kevin: no wall-clipping full-speed rams, no instant death).
+// Officer bullets: COP_DAMAGE per hit => ceil(100/6) = 17 hits to kill at full
+// health with no armor; bursts + spread + pauses keep the real TTK long.
+const COP = { damage: 6, burst: 3, burstGap: 0.3, pauseMin: 1.7, pauseMax: 2.8,
+  range: 36, stopDist: 17, spawnMin: 95, spawnMax: 135, escapeRadius: 70,
+  ramStars: 4, ramDamage: 8, ramCarDamage: 4, ramCooldown: 2.6 };
 const colliders = [], cars = [], traffic = [], peds = [], police = [], props = [];
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -26,7 +36,9 @@ const WEAPONS = [
 const defaultAmmo = () => ({ pistol:{mag:12,reserve:60}, smg:{mag:32,reserve:96}, rifle:{mag:30,reserve:90} });
 const num = (v, d, lo, hi) => Number.isFinite(+v) ? clamp(+v, lo, hi) : d;
 const G = {
-  started: false, money: num(save.money, 2500, 0, 1e7), health: 100, wanted: 0, bust: 0,
+  started: false, money: num(save.money, 2500, 0, 1e7), health: 100, armor: 50, wanted: 0, bust: 0,
+  paused: false, lastDamageAt: -99, escapeT: 0, district: '', waypoint: null,
+  bandages: 3, bandageT: 0, throwables: { grenade: 3, bottle: 6 }, firstPerson: false,
   weapon: Math.floor(num(save.weapon, 1, 0, WEAPONS.length - 1)),
   ammoState: Object.assign(defaultAmmo(), (save.ammoState && typeof save.ammoState === 'object') ? save.ammoState : {}),
   jobsDone: Math.floor(num(save.jobsDone, 0, 0, 1e6)),
@@ -34,7 +46,7 @@ const G = {
   home: Number.isInteger(save.home) ? save.home : null,
   ownedCars: Array.isArray(save.ownedCars) ? save.ownedCars.filter(c => typeof c === 'string') : [],
   mission: null, quality: Math.floor(num(save.quality, 0, 0, 2)), minutes: 10 * 60, dayCycle: true,
-  dead: false, crimeCooldown: 0, lastCrimeAt: -99, elapsed: 0, robbery: null, inside: null,
+  dead: false, crimeCooldown: 0, lastCrimeAt: -99, elapsed: 0, robbery: null, inside: null, lastSeenAt: -99,
 };
 for (const id of ['pistol', 'smg', 'rifle']) {
   const a = G.ammoState[id] || (G.ammoState[id] = defaultAmmo()[id]);
@@ -74,10 +86,10 @@ renderer.domElement.className = 'webgl';
 document.getElementById('game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xa8d8f0, 200, 620);
+scene.fog = new THREE.Fog(0xa8d8f0, 230, 980);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; // car paint / glass reflections
-const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 1200);
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 2200);
 
 // Sky dome with gradient + sun glow
 const skyMat = new THREE.ShaderMaterial({
@@ -92,7 +104,7 @@ const skyMat = new THREE.ShaderMaterial({
       c += vec3(1.0, 0.82, 0.55) * (pow(s, 220.0) * 1.6 + pow(s, 8.0) * 0.22);
       gl_FragColor = vec4(c, 1.0); }`,
 });
-scene.add(new THREE.Mesh(new THREE.SphereGeometry(850, 24, 14), skyMat));
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(1400, 24, 14), skyMat));
 // soft clouds
 const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.82, flatShading: true });
 const clouds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), cloudMat, 104);
@@ -100,7 +112,7 @@ const clouds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), cloud
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
   let ci = 0;
   for (let i = 0; i < 26; i++) {
-    const cx = rand(-520, 520), cy = rand(150, 230), cz = rand(-520, 520);
+    const cx = rand(-760, 760), cy = rand(170, 260), cz = rand(-760, 760);
     for (let j = 0; j < 4; j++) {
       const r = rand(7, 15);
       v.set(cx + j * rand(7, 12) - 16, cy + rand(-2, 2), cz + rand(-6, 6));
@@ -253,9 +265,26 @@ function box(w, h, d, material, x = 0, y = 0, z = 0, shadow = true) {
   m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m;
 }
 function addCollider(x, z, w, d) { colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 }); }
+// Spatial hash over the static colliders, rebuilt only if the list grows.
+const _colGrid = new Map(); let _colGridCount = -1;
+function colliderBucket(x, z) {
+  if (_colGridCount !== colliders.length) {
+    _colGrid.clear(); _colGridCount = colliders.length;
+    for (const c of colliders) {
+      const x0 = Math.floor(c.minX / 40), x1 = Math.floor(c.maxX / 40);
+      const z0 = Math.floor(c.minZ / 40), z1 = Math.floor(c.maxZ / 40);
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+        const k = gx + ',' + gz;
+        let arr = _colGrid.get(k); if (!arr) _colGrid.set(k, arr = []);
+        arr.push(c);
+      }
+    }
+  }
+  return _colGrid.get(Math.floor(x / 40) + ',' + Math.floor(z / 40)) || [];
+}
 function collide(pos, radius) {
   let hit = false;
-  for (const c of colliders) {
+  for (const c of colliderBucket(pos.x, pos.z)) {
     const cx = clamp(pos.x, c.minX, c.maxX), cz = clamp(pos.z, c.minZ, c.maxZ);
     const dx = pos.x - cx, dz = pos.z - cz, d2 = dx * dx + dz * dz;
     if (d2 < radius * radius) {
@@ -267,9 +296,23 @@ function collide(pos, radius) {
       } else { const d = Math.sqrt(d2); pos.x = cx + dx / d * radius; pos.z = cz + dz / d * radius; }
     }
   }
-  const lim = WORLD / 2 + 26; // allow beach
-  pos.x = clamp(pos.x, -WORLD / 2 + 2, lim); pos.z = clamp(pos.z, -WORLD / 2 + 2, WORLD / 2 - 2);
+  pos.x = clamp(pos.x, BOUND.minX, BOUND.maxX); // west suburbs .. beach (not into the sea)
+  pos.z = clamp(pos.z, BOUND.minZ, BOUND.maxZ);
   return hit;
+}
+// Segment vs building AABBs (police line-of-sight / cover). Sampled, throttled
+// by callers; only buckets along the segment are touched via collide-style lookup.
+function lineBlocked(x1, z1, x2, z2) {
+  const dist = Math.hypot(x2 - x1, z2 - z1), steps = Math.max(2, Math.ceil(dist / 3));
+  const seen = new Set();
+  for (let i = 1; i < steps; i++) {
+    const x = lerp(x1, x2, i / steps), z = lerp(z1, z2, i / steps);
+    for (const c of colliderBucket(x, z)) {
+      if (seen.has(c)) continue; seen.add(c);
+      if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) return true;
+    }
+  }
+  return false;
 }
 // distance culling for static world chunks (checked 4x/sec in frame())
 const cullables = [];
@@ -277,26 +320,57 @@ function registerCull(obj, x, z, radius) { cullables.push({ obj, x, z, r2: radiu
 // geometry caches declared early: house roofs + store clerks are built before the
 // car/character sections that define extrudeProfile()/buildCharacter() (TDZ trap)
 const _extrudeCache = new Map(), _capGeoCache = new Map(), _sphGeoCache = new Map();
-const roadCentres = [];
-for (let v = -WORLD / 2 + 30; v <= WORLD / 2 - 30; v += ROAD_STEP) roadCentres.push(v);
-const nearestRoad = v => roadCentres.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
-function randomRoadPoint() {
-  const c = pick(roadCentres), t = rand(-165, 165);
-  return Math.random() < 0.5 ? new THREE.Vector3(c + pick([-4, 4]), 0, t) : new THREE.Vector3(t, 0, c + pick([-4, 4]));
+const roadX = [-330, -270, -210, -150, -90, -30, 30, 90, 150];       // vertical roads (x =)
+const roadZ = [-330, -270, -210, -150, -90, -30, 30, 90, 150, 210, 270, 330]; // horizontal (z =)
+const roadCentres = roadX; // legacy alias (core props iterate this)
+const nearestIn = (list, v) => list.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
+const nearestRoadX = v => nearestIn(roadX, v), nearestRoadZ = v => nearestIn(roadZ, v);
+const nearestRoad = nearestRoadZ;
+function randomRoadPoint(minDistFrom) {
+  for (let tries = 0; tries < 24; tries++) {
+    const p = Math.random() < 0.5
+      ? new THREE.Vector3(pick(roadX) + pick([-4, 4]), 0, rand(-352, 352))
+      : new THREE.Vector3(rand(-352, 142), 0, pick(roadZ) + pick([-4, 4]));
+    if (!minDistFrom || p.distanceTo(minDistFrom.pos) >= minDistFrom.d) return p;
+  }
+  return new THREE.Vector3(-30, 0, 30);
+}
+// A road point at a fair spawn distance from a position (police reinforcements
+// never materialise on top of the player, and never inside a building).
+function roadPointNear(pos, minD, maxD) {
+  let best = null, bestScore = 1e9;
+  for (let i = 0; i < 40; i++) {
+    const p = randomRoadPoint();
+    const d = p.distanceTo(pos);
+    if (d < minD || d > maxD) continue;
+    const score = Math.abs(d - (minD + maxD) / 2);
+    if (score < bestScore) { bestScore = score; best = p; }
+  }
+  if (best) return best;
+  const a = rand(0, Math.PI * 2), d = (minD + maxD) / 2;
+  return new THREE.Vector3(clamp(nearestRoadX(pos.x + Math.sin(a) * d), BOUND.minX + 6, 146), 0,
+    clamp(pos.z + Math.cos(a) * d, BOUND.minZ + 6, BOUND.maxZ - 6));
+}
+function districtAt(x, z) {
+  if (x > 154) return 'Vice Bay Beach';
+  if (x < -195) return z > 195 ? 'Portside Industrial' : 'Palmetto Suburbs';
+  if (z > 195) return 'Portside Industrial';
+  if (z < -195) return 'Heron Hills Park';
+  return 'Downtown Vice Bay';
 }
 
 // ---------- ground / beach / water ----------
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD + 320, WORLD + 320),
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1500, 1500),
   new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.position.y = -0.09; ground.receiveShadow = true; scene.add(ground);
-const sand = new THREE.Mesh(new THREE.PlaneGeometry(84, WORLD + 320),
+const sand = new THREE.Mesh(new THREE.PlaneGeometry(92, 1180),
   new THREE.MeshStandardMaterial({ map: sandTex, roughness: 1 }));
-sand.rotation.x = -Math.PI / 2; sand.position.set(196, -0.03, 0); sand.receiveShadow = true; scene.add(sand);
+sand.rotation.x = -Math.PI / 2; sand.position.set(198, -0.03, 0); sand.receiveShadow = true; scene.add(sand);
 const waterMat = new THREE.MeshStandardMaterial({ color: 0x1598c2, roughness: 0.14, metalness: 0.15, transparent: true, opacity: 0.93, envMapIntensity: 1.3 });
-const water = new THREE.Mesh(new THREE.PlaneGeometry(420, WORLD + 420), waterMat);
-water.rotation.x = -Math.PI / 2; water.position.set(440, 0.04, 0); scene.add(water);
+const water = new THREE.Mesh(new THREE.PlaneGeometry(760, 1300), waterMat);
+water.rotation.x = -Math.PI / 2; water.position.set(610, 0.04, 0); scene.add(water);
 // foam edge
-const foam = new THREE.Mesh(new THREE.PlaneGeometry(7, WORLD + 200),
+const foam = new THREE.Mesh(new THREE.PlaneGeometry(7, 1100),
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 }));
 foam.rotation.x = -Math.PI / 2; foam.position.set(233, 0.07, 0); scene.add(foam);
 
@@ -308,28 +382,83 @@ const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf4f4f4 });
 const zebraMat = new THREE.MeshBasicMaterial({ color: 0xe8e8e8, transparent: true, opacity: 0.88 });
 // road markings collected then instanced (was ~1,670 individual meshes)
 const edgeQuads = [], lineQuads = [], zebraQuads = [];
-for (const c of roadCentres) for (const vertical of [true, false]) {
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(vertical ? ROAD_W : WORLD + 40, vertical ? WORLD + 40 : ROAD_W), asphaltMat);
-  road.rotation.x = -Math.PI / 2; road.position.set(vertical ? c : 0, 0.01, vertical ? 0 : c);
+// Vertical roads run the full map height; horizontal roads stop at the beach
+// (x=160) instead of paving over the sand and sea.
+for (const c of roadX) {
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_W, WORLD + 30), asphaltMat);
+  road.rotation.x = -Math.PI / 2; road.position.set(c, 0.01, 0);
   road.receiveShadow = true; scene.add(road);
   for (const sgn of [-1, 1]) {
-    edgeQuads.push([vertical ? c + sgn * (ROAD_W / 2 - 0.7) : 0, 0.03, vertical ? 0 : c + sgn * (ROAD_W / 2 - 0.7),
-      vertical ? 0.35 : WORLD, vertical ? WORLD : 0.35]);
-    lineQuads.push([vertical ? c + sgn * 0.45 : 0, 0.032, vertical ? 0 : c + sgn * 0.45,
-      vertical ? 0.28 : WORLD, vertical ? WORLD : 0.28]);
+    edgeQuads.push([c + sgn * (ROAD_W / 2 - 0.7), 0.03, 0, 0.35, WORLD]);
+    lineQuads.push([c + sgn * 0.45, 0.032, 0, 0.28, WORLD]);
   }
   for (const laneOff of [-4.5, 4.5]) for (let t = -WORLD / 2 + 4; t < WORLD / 2; t += 9) {
-    if (roadCentres.some(r => Math.abs(r - t) < ROAD_W / 2 + 2)) continue;
-    edgeQuads.push([vertical ? c + laneOff : t, 0.034, vertical ? t : c + laneOff,
-      vertical ? 0.32 : 4.2, vertical ? 4.2 : 0.32]);
+    if (roadZ.some(r => Math.abs(r - t) < ROAD_W / 2 + 2)) continue;
+    edgeQuads.push([c + laneOff, 0.034, t, 0.32, 4.2]);
   }
 }
-for (const cx of roadCentres) for (const cz of roadCentres) {
+for (const c of roadZ) {
+  const len = 160 - BOUND.minX - 6, midX = (160 + BOUND.minX) / 2;
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(len, ROAD_W), asphaltMat);
+  road.rotation.x = -Math.PI / 2; road.position.set(midX, 0.012, c);
+  road.receiveShadow = true; scene.add(road);
+  for (const sgn of [-1, 1]) {
+    edgeQuads.push([midX, 0.03, c + sgn * (ROAD_W / 2 - 0.7), len, 0.35]);
+    lineQuads.push([midX, 0.032, c + sgn * 0.45, len, 0.28]);
+  }
+  for (const laneOff of [-4.5, 4.5]) for (let t = BOUND.minX + 10; t < 154; t += 9) {
+    if (roadX.some(r => Math.abs(r - t) < ROAD_W / 2 + 2)) continue;
+    edgeQuads.push([t, 0.034, c + laneOff, 4.2, 0.32]);
+  }
+}
+for (const cx of roadX) for (const cz of roadZ) {
   for (const [ox, oz, vert] of [[0, -ROAD_W / 2 - 1.6, 1], [0, ROAD_W / 2 + 1.6, 1], [-ROAD_W / 2 - 1.6, 0, 0], [ROAD_W / 2 + 1.6, 0, 0]]) {
     for (let i = -3; i <= 3; i++) {
       zebraQuads.push([cx + ox + (vert ? i * 2.4 : 0), 0.036, cz + oz + (vert ? 0 : i * 2.4),
         vert ? 1.5 : 3.4, vert ? 3.4 : 1.5]);
     }
+  }
+}
+// Curved ring highway around the land side: two straights + rounded corners
+// (flat ring sectors), guardrail posts and dashes instanced along the curve.
+const ringDashes = [], railPosts = [];
+{
+  const ringMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.94, color: 0xbfc7ce });
+  const RX = -356, RZ = 356, CR = 64; // west straight x, north/south straights z, corner radius
+  const mkStraight = (w, d, x, z) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), ringMat);
+    m.rotation.x = -Math.PI / 2; m.position.set(x, 0.02, z); m.receiveShadow = true; scene.add(m);
+  };
+  mkStraight(15, RZ * 2 - CR * 2, RX, 0);                       // west straight
+  mkStraight(150 - (RX + CR), 15, (150 + RX + CR) / 2, -RZ);    // north straight to beach road
+  mkStraight(150 - (RX + CR), 15, (150 + RX + CR) / 2, RZ);     // south straight
+  for (const sz of [-1, 1]) { // curved corners: annulus sector built in XZ
+    const verts = [], idx = [], SEG = 26;
+    for (let i = 0; i <= SEG; i++) {
+      const a = (i / SEG) * Math.PI / 2;
+      for (const r of [CR - 7.5, CR + 7.5])
+        verts.push(RX + CR - Math.sin(a) * r, 0.02, sz * (RZ - CR) + sz * Math.cos(a) * r);
+      if (i < SEG) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+    }
+    const cg = new THREE.BufferGeometry();
+    cg.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    cg.setAttribute('uv', new THREE.Float32BufferAttribute(verts.map((_, i) => (i % 3 === 1 ? 0 : verts[i] / 24)), 2));
+    cg.setIndex(idx); cg.computeVertexNormals();
+    const corner = new THREE.Mesh(cg, ringMat);
+    corner.receiveShadow = true; scene.add(corner);
+    for (let i = 0; i <= 14; i++) { // dashes + rails following the curve
+      const a = (i / 14) * Math.PI / 2;
+      ringDashes.push([RX + CR - Math.sin(a) * CR, 0.04, sz * (RZ - CR) + sz * Math.cos(a) * CR, 0.4, 3.4]);
+      railPosts.push([RX + CR - Math.sin(a) * (CR + 8.2), sz * (RZ - CR) + sz * Math.cos(a) * (CR + 8.2)]);
+    }
+  }
+  for (let t = -RZ + CR; t < RZ - CR; t += 11) {
+    ringDashes.push([RX, 0.04, t, 0.4, 4.6]);
+    railPosts.push([RX - 8.2, t]); railPosts.push([RX + 8.2, t + 5]);
+  }
+  for (let t = RX + CR; t < 148; t += 11) for (const sz of [-1, 1]) {
+    ringDashes.push([t, 0.04, sz * RZ, 4.6, 0.4]);
+    railPosts.push([t, sz * (RZ + 8.2)]);
   }
 }
 function instancedQuads(quads, material) {
@@ -346,6 +475,13 @@ function instancedQuads(quads, material) {
 instancedQuads(edgeQuads, edgeMat);
 instancedQuads(lineQuads, lineMat);
 instancedQuads(zebraQuads, zebraMat);
+instancedQuads(ringDashes, edgeMat);
+{ // guardrail posts along the ring highway (1 draw call)
+  const inst = new THREE.InstancedMesh(boxGeo(0.32, 1.05, 0.32), mat(0xb9c2cc, 0.45, 0.7), railPosts.length);
+  const m4 = new THREE.Matrix4();
+  railPosts.forEach(([x, z], i) => inst.setMatrixAt(i, m4.makeTranslation(x, 0.52, z)));
+  inst.instanceMatrix.needsUpdate = true; inst.frustumCulled = false; scene.add(inst);
+}
 
 // ---------- buildings ----------
 const trunkMat = mat(0x8a6a4a, 1);
@@ -363,10 +499,90 @@ const trimMat = mat(0xf4f1e8, 0.8);
 const detailBoxes = [], detailDark = [], detailAwnings = [], cornerPosts = [],
       roofTanks = [], roofCones = [], aoDiscs = [];
 const awningCols = [0xff4fa3, 0x19b8d6, 0xffb03a, 0x7c4dff, 0x2ecc71];
-for (let bx = -WORLD / 2 + ROAD_STEP; bx < WORLD / 2; bx += ROAD_STEP)
-for (let bz = -WORLD / 2 + ROAD_STEP; bz < WORLD / 2; bz += ROAD_STEP) {
-  const cx = bx, cz = bz; // block centres sit BETWEEN roads (-120..120); the old
-  if (cx > 118) continue; // bx-30 offset centred blocks on roads, buildings in traffic lanes
+// Outer districts are collected as transforms and drawn as a handful of
+// InstancedMeshes (houses/roofs/warehouses/containers/hills/trees), so the
+// 3x bigger map does not mean 3x the draw calls. Colliders are still real.
+const outerHouses = [], outerRoofs = [], outerWindows = [], outerWare = [],
+      outerWareRoofs = [], outerContainers = [], outerChimneys = [],
+      outerHills = [], outerSlabs = [], outerLakes = [], outerTreeSpots = [];
+const RESERVED = [[-318, -62], [129, 252], [-78, -318], [-249, 62], [129, 192]]; // enterable properties
+const nearReserved = (x, z, d = 24) => RESERVED.some(([rx, rz]) => Math.hypot(x - rx, z - rz) < d);
+const houseCols = [0xf2e3c8, 0xf7f0e0, 0xf2c9b8, 0xd9e6ea, 0xcfe3d2, 0xf5e6b8, 0xe6d7f0, 0xefd9d9];
+const roofCols = [0x8a4a3a, 0x4a5568, 0x6e3a4a, 0x7a5a3a, 0x3f5a52];
+const wareCols = [0x9aa1a8, 0xb8a888, 0x8a939e, 0xa89a82, 0x7d8a96, 0xb09a7a];
+const contCols = [0xd7263d, 0x1b9bc4, 0x2ecc71, 0xff7a3f, 0x2456a6, 0xffc53d];
+for (const cx of [-300, -240, -180, -120, -60, 0, 60, 120])
+for (const cz of [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300]) {
+  const core = cx >= -120 && cx <= 60 && cz >= -120 && cz <= 120;
+  if (!core) {
+    // ---- outer district block (instanced, see arrays above) ----
+    const beachfront = cx >= 120;
+    const industrial = !beachfront && cz >= 180;
+    const park = !beachfront && cz <= -180;
+    outerSlabs.push([cx, cz, 45, park ? 0x3d6b38 : industrial ? 0x8d8d90 : 0x5d8a4e]);
+    if (park) {
+      // Heron Hills: undulating mounds (real colliders), tree clusters, a lake
+      const mounds = 1 + (Math.random() < 0.6 ? 1 : 0) + (Math.random() < 0.3 ? 1 : 0);
+      for (let i = 0; i < mounds; i++) {
+        const hx = cx + rand(-13, 13), hz = cz + rand(-13, 13), hr = rand(9, 17);
+        outerHills.push([hx, hz, hr, rand(2.2, 5.2)]);
+        addCollider(hx, hz, hr * 1.15, hr * 1.15);
+      }
+      if (Math.random() < 0.3) outerLakes.push([cx + rand(-9, 9), cz + rand(-9, 9), rand(7, 12)]);
+      for (let i = 0; i < 9; i++) outerTreeSpots.push([cx + rand(-19, 19), cz + rand(-19, 19), rand(0.9, 1.7)]);
+      if (Math.random() < 0.5) addBench(cx + rand(-10, 10), cz + rand(-10, 10), rand(0, 6.3));
+    } else if (industrial) {
+      // Portside: big low warehouses, some L/T footprints, container stacks
+      const n = Math.random() < 0.55 ? 1 : 2;
+      for (let i = 0; i < n; i++) {
+        const wx = cx + (n === 1 ? rand(-4, 4) : (i ? 12 : -12)), wz = cz + rand(-7, 7);
+        if (nearReserved(wx, wz, 30)) continue;
+        const w = rand(24, 36), d = rand(17, 25), h = rand(8.5, 14);
+        outerWare.push([wx, wz, w, h, d, pick(wareCols)]);
+        outerWareRoofs.push([wx, wz, w + 0.8, h, d + 0.8]);
+        addCollider(wx, wz, w, d);
+        if (Math.random() < 0.6) { // L wing
+          const ww = w * rand(0.4, 0.55), wd = d * rand(0.5, 0.7);
+          const ox = wx + (Math.random() < 0.5 ? -1 : 1) * (w / 2 - ww / 2), oz = wz + d / 2 + wd / 2 - 1;
+          outerWare.push([ox, oz, ww, h * 0.75, wd, pick(wareCols)]);
+          outerWareRoofs.push([ox, oz, ww + 0.8, h * 0.75, wd + 0.8]);
+          addCollider(ox, oz, ww, wd);
+        }
+        if (Math.random() < 0.45) outerChimneys.push([wx + rand(-w / 3, w / 3), wz + rand(-d / 3, d / 3), rand(15, 24)]);
+      }
+      for (let i = 0; i < 7; i++) {
+        const kx = cx + rand(-19, 19), kz = cz + rand(-19, 19);
+        if (Math.random() < 0.75) { outerContainers.push([kx, kz, rand(0, 3.1), pick(contCols), 1.35]);
+          addCollider(kx, kz, 6.4, 2.8); }
+        if (Math.random() < 0.4) outerContainers.push([kx, kz, rand(0, 3.1), pick(contCols), 4.05]);
+      }
+    } else {
+      // Palmetto Suburbs / beachfront villas: detached houses, hip roofs,
+      // driveways, front window bands, garden trees and palms
+      for (const [ox, oz] of [[-11.5, -11.5], [11.5, -11.5], [-11.5, 11.5], [11.5, 11.5]]) {
+        if (Math.random() < 0.14) { outerTreeSpots.push([cx + ox, cz + oz, rand(1, 1.6)]); continue; }
+        const hx = cx + ox + rand(-1.5, 1.5), hz = cz + oz + rand(-1.5, 1.5);
+        if (nearReserved(hx, hz)) continue; // keep enterable properties clear
+        const w = rand(11, 15), d = rand(10, 14), h = beachfront ? rand(6, 9.5) : rand(4.8, 7.6);
+        outerHouses.push([hx, hz, w, h, d, pick(houseCols)]);
+        outerRoofs.push([hx, hz, w, h, d, pick(roofCols)]);
+        addCollider(hx, hz, w, d);
+        if (Math.random() < 0.4) { // L-shaped extension / garage wing
+          const gw = rand(5, 7), gd = rand(6, 8), gx = hx + (ox > 0 ? 1 : -1) * (w / 2 + gw / 2 - 0.5);
+          outerHouses.push([gx, hz + rand(-2, 2), gw, h * 0.62, gd, pick(houseCols)]);
+          outerRoofs.push([gx, hz, gw, h * 0.62, gd, pick(roofCols)]);
+          addCollider(gx, hz, gw, gd);
+        }
+        const face = ox > 0 ? 1 : -1; // window band + driveway on the street face
+        outerWindows.push([hx + face * (w / 2 + 0.08), hz, d * 0.62]);
+        outerSlabs.push([hx + face * (w / 2 + 4.2), hz, 7.5, 0x9a9da0]);
+        if (Math.random() < 0.55) outerTreeSpots.push([hx + rand(-9, 9), hz + rand(-9, 9), rand(0.85, 1.4)]);
+        if (beachfront || Math.random() < 0.3) addPalm(hx + rand(-9, 9), hz + rand(-9, 9));
+      }
+    }
+    continue;
+  }
+  // ---- core city block (dense, culled groups, as before) ----
   const block = new THREE.Group(); block.position.set(cx, 0, cz); scene.add(block);
   registerCull(block, cx, cz, 215);
   block.add(box(ROAD_STEP - ROAD_W + 3, 0.24, ROAD_STEP - ROAD_W + 3, sidewalkMat, 0, 0.12, 0, false));
@@ -390,6 +606,35 @@ for (let bz = -WORLD / 2 + ROAD_STEP; bz < WORLD / 2; bz += ROAD_STEP) {
     b.position.y = h / 2 + 0.24; b.castShadow = true; b.receiveShadow = true; bg.add(b);
     addCollider(cx + ox, cz + oz, w, d);
     bg.add(box(w + 0.7, 0.55, d + 0.7, trimMat, 0, h + 0.45, 0)); // cornice
+    { // de-square: L/T footprint wing, protruding bay windows, varied roofline
+      const shapeRoll = Math.random();
+      if (shapeRoll < 0.42) { // L or T wing (own collider, facade material)
+        const ww = w * rand(0.45, 0.62), wd = d * rand(0.5, 0.68), wh = h * rand(0.55, 0.85);
+        const sx = shapeRoll < 0.24 ? (Math.random() < 0.5 ? -1 : 1) : 0; // 0 = T stem
+        const wx2 = sx * (w / 2 - ww / 2 + 1.2), wz2 = d / 2 + wd / 2 - 1.4;
+        const wing = new THREE.Mesh(boxGeo(ww, wh, wd), b.material);
+        wing.position.set(wx2, wh / 2 + 0.24, wz2); wing.castShadow = true; wing.receiveShadow = true;
+        bg.add(wing);
+        bg.add(box(ww + 0.6, 0.5, wd + 0.6, trimMat, wx2, wh + 0.42, wz2));
+        addCollider(cx + ox + wx2, cz + oz + wz2, ww, wd);
+      }
+      const roofRoll = Math.random();
+      if (roofRoll < 0.3) { // sloped slab roof
+        const slab = box(w + 1.1, 0.42, d + 1.1, mat(pick(roofCols), 0.95), 0, h + 1.15, 0);
+        slab.rotation.z = rand(0.1, 0.2) * (Math.random() < 0.5 ? -1 : 1); bg.add(slab);
+      } else if (roofRoll < 0.52) { // hip roof (4-sided cone)
+        const hip = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), mat(pick(roofCols), 0.95));
+        hip.rotation.y = Math.PI / 4; hip.scale.set(w * 0.8, rand(2.6, 4.6), d * 0.8);
+        hip.position.y = h + 0.6 + hip.scale.y / 2; hip.castShadow = true; bg.add(hip);
+      } else if (roofRoll < 0.68) { // curved barrel roof (squashed cylinder)
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(d / 2, d / 2, w * 0.94, 14), mat(pick(roofCols), 0.9));
+        barrel.rotation.z = Math.PI / 2; barrel.scale.y = 1; barrel.scale.x = 0.42;
+        barrel.position.y = h + 0.55; barrel.castShadow = true; bg.add(barrel);
+      }
+      const bayFace = Math.random() < 0.5 ? -1 : 1; // facade depth: bay strips
+      for (const bx3 of [-w / 4, w / 4])
+        detailBoxes.push([cx + ox + bx3, h * 0.52, cz + oz + bayFace * (d / 2 + 0.32), 2.1, h * 0.72, 0.65, 0]);
+    }
     { // sculpted silhouette: setback upper tier on tall buildings, rounded corner
       // pilasters, balconies + awnings on the street face, fake AO at the base
       const wx = cx + ox, wz = cz + oz;
@@ -484,6 +729,52 @@ for (let bz = -WORLD / 2 + ROAD_STEP; bz < WORLD / 2; bz += ROAD_STEP) {
   aoDiscs.forEach(([x, y, z, size], i) => { v.set(x, y, z); sc.set(size, size, 1);
     ao.setMatrixAt(i, m4.compose(v, qFlat, sc)); });
   ao.instanceMatrix.needsUpdate = true; ao.frustumCulled = false; ao.renderOrder = 1; scene.add(ao);
+}
+
+// Build the outer-district InstancedMeshes (~10 draw calls for 3 districts).
+{
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const v = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
+  const colored = (geo, material, list, place) => {
+    if (!list.length) return;
+    const inst = new THREE.InstancedMesh(geo, material, list.length);
+    list.forEach((item, i) => { place(item); inst.setMatrixAt(i, m4.compose(v, q, sc));
+      if (item.col != null) inst.setColorAt(i, col.setHex(item.col)); });
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.castShadow = true; inst.receiveShadow = true; inst.frustumCulled = false;
+    scene.add(inst);
+  };
+  const std = () => new THREE.MeshStandardMaterial({ roughness: 0.9, envMapIntensity: 0.35 });
+  colored(boxGeo(1, 1, 1), std(), outerSlabs.map(([x, z, size, c]) => ({ x, z, size, col: c })),
+    it => { q.identity(); v.set(it.x, 0.1, it.z); sc.set(it.size, 0.2, it.size); });
+  colored(boxGeo(1, 1, 1), std(), outerHouses.map(([x, z, w, h, d, c]) => ({ x, z, w, h, d, col: c })),
+    it => { q.identity(); v.set(it.x, it.h / 2, it.z); sc.set(it.w, it.h, it.d); });
+  colored(new THREE.ConeGeometry(1, 1, 4), std(),
+    outerRoofs.map(([x, z, w, h, d, c]) => ({ x, z, w, h, d, col: c })),
+    it => { e.set(0, Math.PI / 4, 0); q.setFromEuler(e);
+      const rh = Math.min(4.2, 1.6 + it.w * 0.16);
+      v.set(it.x, it.h + rh / 2 - 0.15, it.z); sc.set(it.w * 0.82, rh, it.d * 0.82); });
+  colored(boxGeo(1, 1, 1), darkGlassMat, outerWindows.map(([x, z, len]) => ({ x, z, len })),
+    it => { q.identity(); v.set(it.x, 2.6, it.z); sc.set(0.16, 2.4, it.len); });
+  colored(boxGeo(1, 1, 1), std(), outerWare.map(([x, z, w, h, d, c]) => ({ x, z, w, h, d, col: c })),
+    it => { q.identity(); v.set(it.x, it.h / 2, it.z); sc.set(it.w, it.h, it.d); });
+  colored(boxGeo(1, 1, 1), mat(0x565b62, 0.95), outerWareRoofs.map(([x, z, w, h, d]) => ({ x, z, w, h, d })),
+    it => { q.identity(); v.set(it.x, it.h + 0.3, it.z); sc.set(it.w, 0.6, it.d); });
+  colored(boxGeo(6.2, 2.6, 2.5), std(),
+    outerContainers.map(([x, z, rot, c, y]) => ({ x, z, rot, col: c, y })),
+    it => { e.set(0, it.rot, 0); q.setFromEuler(e); v.set(it.x, it.y, it.z); sc.set(1, 1, 1); });
+  colored(new THREE.CylinderGeometry(0.9, 1.25, 1, 10), mat(0x9a6a5a, 0.9),
+    outerChimneys.map(([x, z, h]) => ({ x, z, h })),
+    it => { q.identity(); v.set(it.x, it.h / 2, it.z); sc.set(1, it.h, 1); });
+  colored(new THREE.SphereGeometry(1, 18, 12),
+    new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.2 }),
+    outerHills.map(([x, z, r, h]) => ({ x, z, r, h, col: pick([0x4a7a42, 0x55854a, 0x3f6e3e, 0x628f52]) })),
+    it => { q.identity(); v.set(it.x, -it.h * 0.35, it.z); sc.set(it.r, it.h, it.r * rand(0.8, 1)); });
+  colored(new THREE.CircleGeometry(1, 22),
+    new THREE.MeshStandardMaterial({ color: 0x2a9dc4, roughness: 0.15, metalness: 0.2, envMapIntensity: 1.4 }),
+    outerLakes.map(([x, z, r]) => ({ x, z, r })),
+    it => { e.set(-Math.PI / 2, 0, 0); q.setFromEuler(e); v.set(it.x, 0.22, it.z); sc.set(it.r, it.r * 0.72, 1); });
 }
 
 // ---------- props ----------
@@ -595,31 +886,41 @@ function addTrafficLight(x, z, rot) {
   g.position.set(x, 0, z); g.rotation.y = rot; scene.add(g); registerCull(g, x, z, 180);
   trafficLights.push({ lamps, phase: Math.random() * 10 });
 }
-for (const c of roadCentres) for (let t = -160; t <= 160; t += 34) {
-  if (Math.random() < 0.72) addPalm(c + ROAD_W / 2 + 2.7, t + rand(-5, 5));
-  if (Math.random() < 0.45) addPalm(t + rand(-5, 5), c - ROAD_W / 2 - 2.7);
+for (const c of roadX) for (let t = -352; t <= 352; t += 34) {
+  const core = Math.abs(c) <= 150 && Math.abs(t) <= 170;
+  if (Math.random() < (core ? 0.72 : 0.3)) addPalm(c + ROAD_W / 2 + 2.7, t + rand(-5, 5));
 }
-for (let t = -170; t <= 170; t += 24) addPalm(158 + rand(-3, 3), t + rand(-6, 6));
-for (const c of roadCentres) for (let t = -150; t <= 150; t += 60) {
-  addStreetlight(c + ROAD_W / 2 + 1.2, t, -1); addStreetlight(c - ROAD_W / 2 - 1.2, t + 30, 1);
+for (const c of roadZ) for (let t = -352; t <= 140; t += 38) {
+  if (Math.random() < (Math.abs(c) <= 150 ? 0.4 : 0.2)) addPalm(t + rand(-5, 5), c - ROAD_W / 2 - 2.7);
 }
-for (let i = 0; i < 26; i++) { const p = randomRoadPoint(); addHydrant(p.x + rand(9, 11) * pick([-1, 1]), p.z + rand(-8, 8)); }
-for (let i = 0; i < 14; i++) addDumpster(rand(-150, 105), pick(roadCentres) + pick([-13, 13]), rand(0, 3));
-for (let i = 0; i < 8; i++) addBusStop(pick(roadCentres) + 11.5, rand(-150, 150), -Math.PI / 2);
-for (const cx of roadCentres) for (const cz of roadCentres) if (Math.random() < 0.75)
-  addTrafficLight(cx + ROAD_W / 2 + 1.4, cz + ROAD_W / 2 + 1.4, Math.PI * 0.75);
+for (let t = -368; t <= 368; t += 24) addPalm(158 + rand(-3, 3), t + rand(-6, 6)); // full-length beachfront
+for (let t = -360; t <= 360; t += 30) addPalm(rand(172, 224), t + rand(-8, 8));   // palms on the sand
+for (const c of roadX) for (let t = -330; t <= 330; t += 60) {
+  addStreetlight(c + ROAD_W / 2 + 1.2, t, -1);
+  if (Math.abs(t) <= 180) addStreetlight(c - ROAD_W / 2 - 1.2, t + 30, 1);
+}
+for (const c of roadZ) for (let t = -330; t <= 120; t += 90)
+  if (Math.abs(c) > 150) addStreetlight(t, c + ROAD_W / 2 + 1.2, -1);
+for (let i = 0; i < 40; i++) { const p = randomRoadPoint(); addHydrant(p.x + rand(9, 11) * pick([-1, 1]), p.z + rand(-8, 8)); }
+for (let i = 0; i < 22; i++) addDumpster(rand(-340, 105), pick(roadZ) + pick([-13, 13]), rand(0, 3));
+for (let i = 0; i < 14; i++) addBusStop(pick(roadX) + 11.5, rand(-340, 340), -Math.PI / 2);
+for (const cx of roadX) for (const cz of roadZ)
+  if (Math.random() < (Math.abs(cx) <= 150 && Math.abs(cz) <= 150 ? 0.75 : 0.3))
+    addTrafficLight(cx + ROAD_W / 2 + 1.4, cz + ROAD_W / 2 + 1.4, Math.PI * 0.75);
 // varied round trees + street props + puddles, all instanced (detail, ~7 draws)
 {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   const v = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
   const treeSpots = [];
-  for (let i = 0; i < 130; i++) { // sidewalk strip trees (clear of building faces + intersections)
-    const c = pick(roadCentres), side = pick([-11.7, 11.7]), t = rand(-168, 168);
-    if (roadCentres.some(r => Math.abs(t - r) < 12)) continue;
-    const bx = Math.random() < 0.5 ? c + side : t, bz = bx === t ? c + side : t;
-    if (bx > 112 || bz > 172 || bz < -172) continue;
+  for (let i = 0; i < 220; i++) { // sidewalk strip trees (clear of building faces + intersections)
+    const vert = Math.random() < 0.5, side = pick([-11.7, 11.7]);
+    const bx = vert ? pick(roadX) + side : rand(-352, 140);
+    const bz = vert ? rand(-352, 352) : pick(roadZ) + side;
+    if (roadX.some(r => Math.abs(bx - r) < 12) && roadZ.some(r => Math.abs(bz - r) < 12)) continue;
+    if (bx > 112 && Math.abs(bz) < 185) continue; // oceanfront strip has palms
     treeSpots.push([bx, bz, rand(0.8, 1.45)]);
   }
+  for (const spot of outerTreeSpots) treeSpots.push(spot); // suburbs / park / industrial green
   const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.3, 3.4, 8), trunkMat, treeSpots.length);
   const canopies = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.9, 1),
     new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true, envMapIntensity: 0.25 }), treeSpots.length * 2);
@@ -641,17 +942,19 @@ for (const cx of roadCentres) for (const cz of roadCentres) if (Math.random() < 
   }
   // bollards at intersections, trash cans + planters along sidewalks
   const bollards = [], cans = [], planters = [], shrubs = [];
-  for (const cx of roadCentres) for (const cz of roadCentres)
+  for (const cx of roadX) for (const cz of roadZ)
     for (const [ox, oz] of [[-10.6, -10.6], [10.6, -10.6], [-10.6, 10.6], [10.6, 10.6]])
-      if (Math.random() < 0.7) bollards.push([cx + ox, cz + oz]);
-  for (let i = 0; i < 70; i++) {
-    const c = pick(roadCentres), t = rand(-165, 165), side = pick([-10.7, 10.7]);
-    if (Math.random() < 0.5) cans.push([c + side, t]); else cans.push([t, c + side]);
+      if (Math.random() < (Math.abs(cx) <= 150 && Math.abs(cz) <= 150 ? 0.7 : 0.35)) bollards.push([cx + ox, cz + oz]);
+  for (let i = 0; i < 110; i++) {
+    const side = pick([-10.7, 10.7]);
+    if (Math.random() < 0.5) cans.push([pick(roadX) + side, rand(-352, 352)]);
+    else cans.push([rand(-352, 140), pick(roadZ) + side]);
   }
-  for (let i = 0; i < 60; i++) {
-    const c = pick(roadCentres), t = rand(-165, 165), side = pick([-11.1, 11.1]);
-    const px = Math.random() < 0.5 ? c + side : t, pz = px === t ? c + side : t;
-    if (px > 112) continue;
+  for (let i = 0; i < 90; i++) {
+    const side = pick([-11.1, 11.1]);
+    const px = Math.random() < 0.5 ? pick(roadX) + side : rand(-352, 140);
+    const pz = px > 140 || Math.random() < 0.5 ? rand(-352, 352) : pick(roadZ) + side;
+    if (px > 112 && Math.abs(pz) < 185) continue;
     planters.push([px, pz]); shrubs.push([px, pz]);
   }
   const bollardInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.17, 0.2, 1.05, 10),
@@ -674,9 +977,9 @@ for (const cx of roadCentres) for (const cz of roadCentres) if (Math.random() < 
   }
   // road puddles: fake sky reflections (glossy env-mapped ellipses on the asphalt)
   const puddles = [];
-  for (let i = 0; i < 90; i++) {
-    const c = pick(roadCentres), t = rand(-170, 170), off = rand(-6.5, 6.5);
-    puddles.push(Math.random() < 0.5 ? [c + off, t] : [t, c + off]);
+  for (let i = 0; i < 150; i++) {
+    const off = rand(-6.5, 6.5);
+    puddles.push(Math.random() < 0.5 ? [pick(roadX) + off, rand(-352, 352)] : [rand(-352, 140), pick(roadZ) + off]);
   }
   const puddleInst = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 18),
     new THREE.MeshStandardMaterial({ color: 0x9fd0e8, roughness: 0.05, metalness: 0.25,
@@ -691,8 +994,8 @@ for (const cx of roadCentres) for (const cz of roadCentres) if (Math.random() < 
   puddleInst.receiveShadow = true; scene.add(puddleInst);
 }
 // beach umbrellas + boats
-for (let i = 0; i < 16; i++) {
-  const x = rand(178, 218), z = rand(-170, 170), g = new THREE.Group();
+for (let i = 0; i < 42; i++) {
+  const x = rand(178, 222), z = rand(-366, 366), g = new THREE.Group();
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.1, 7), mat(0xf2f2f2, 0.6));
   pole.position.y = 1.55; pole.rotation.z = 0.16; g.add(pole);
   const top = new THREE.Mesh(new THREE.ConeGeometry(2.3, 0.85, 10),
@@ -702,7 +1005,7 @@ for (let i = 0; i < 16; i++) {
   g.position.set(x, 0, z); scene.add(g); registerCull(g, x, z, 180);
 }
 const boats = [];
-for (let i = 0; i < 6; i++) {
+for (let i = 0; i < 10; i++) {
   const g = new THREE.Group(), hull = mat(pick([0xffffff, 0xd7263d, 0x1b9bc4, 0xffc53d]), 0.5, 0.2);
   g.add(box(2.6, 1.1, 8.5, hull, 0, 0.55, 0));
   g.add(box(2.0, 0.9, 3.2, mat(0xf4f4f4, 0.6), 0, 1.5, -0.6));
@@ -710,7 +1013,7 @@ for (let i = 0; i < 6; i++) {
   mast.position.set(0, 4.6, 1.2); g.add(mast);
   const sail = new THREE.Mesh(new THREE.ConeGeometry(1.9, 6.2, 4), mat(0xffffff, 0.95));
   sail.position.set(0, 4.7, 0.2); sail.scale.z = 0.16; g.add(sail);
-  g.position.set(rand(268, 360), 0.15, rand(-240, 240)); g.rotation.y = rand(0, 6.3);
+  g.position.set(rand(272, 430), 0.15, rand(-420, 420)); g.rotation.y = rand(0, 6.3);
   scene.add(g); registerCull(g, g.position.x, g.position.z, 430); boats.push({ g, phase: rand(0, 9) });
 }
 // garage building + marker zone
@@ -765,36 +1068,40 @@ function textSign(text, w, h, bg, fg, fontPx = 64) {
     const side = i < 55 ? 'east' : pick(['north', 'south', 'west']);
     const h = rand(45, 175), w = rand(18, 42);
     const t = new THREE.Mesh(boxGeo(w, h, w), pick(towerMats)); // single material = 1 draw, not 6
-    if (side === 'east') t.position.set(rand(520, 780), h / 2, rand(-520, 520));
-    else if (side === 'north') t.position.set(rand(-520, 420), h / 2, rand(-760, -540));
-    else if (side === 'south') t.position.set(rand(-520, 420), h / 2, rand(540, 760));
-    else t.position.set(rand(-780, -540), h / 2, rand(-520, 520));
+    // skyline pulled closer so it reads from the bigger map, not a faint ring
+    if (side === 'east') t.position.set(rand(400, 620), h / 2, rand(-560, 560));
+    else if (side === 'north') t.position.set(rand(-560, 380), h / 2, rand(-640, -470));
+    else if (side === 'south') t.position.set(rand(-560, 380), h / 2, rand(470, 640));
+    else t.position.set(rand(-640, -470), h / 2, rand(-560, 560));
     scene.add(t);
     if (Math.random() < 0.5) { const beacon = new THREE.Mesh(beaconGeo, beaconMat);
       beacon.position.set(t.position.x, h + 2, t.position.z); scene.add(beacon); }
   }
   // causeway bridge to the skyline island
-  const deck = box(360, 2.2, 17, mat(0x9aa1a8, 0.9), 405, 13, -60, false); scene.add(deck);
-  for (let x = 255; x <= 555; x += 42) {
+  const deck = box(300, 2.2, 17, mat(0x9aa1a8, 0.9), 382, 13, -60, false); scene.add(deck);
+  for (let x = 248; x <= 522; x += 42) {
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.8, 14, 10), mat(0x8a939e, 0.95));
     pillar.position.set(x, 6, -60); scene.add(pillar);
   }
-  for (const zz of [-68.2, -51.8]) scene.add(box(360, 1.1, 0.5, mat(0xd6dbe2, 0.7, 0.4), 405, 14.6, zz, false));
-  for (const tx of [330, 480]) { // cable-stay towers
+  for (const zz of [-68.2, -51.8]) scene.add(box(300, 1.1, 0.5, mat(0xd6dbe2, 0.7, 0.4), 382, 14.6, zz, false));
+  for (const tx of [322, 452]) { // cable-stay towers
     scene.add(box(2.4, 58, 2.4, mat(0xf4f1e8, 0.7), tx, 40, -60, false));
     for (let i = -4; i <= 4; i++) if (i) {
       const cable = box(0.16, Math.hypot(i * 17, 52), 0.16, mat(0xe8eef4, 0.6, 0.5), tx + i * 8.5, 40, -60, false);
       cable.rotation.z = Math.atan2(i * 17, 52); scene.add(cable);
     }
   }
-  const island = new THREE.Mesh(new THREE.CylinderGeometry(190, 220, 7, 28), mat(0x7fae72, 1));
-  island.position.set(650, 1.5, 0); scene.add(island);
+  const island = new THREE.Mesh(new THREE.CylinderGeometry(170, 200, 7, 28), mat(0x7fae72, 1));
+  island.position.set(560, 1.5, 0); scene.add(island);
 }
 // billboards / storefront signs for real-life street feel
 for (const [txt, x, z, rot, bg, fg] of [
   ['VICE BAY', -100, -101, 0, '#101820', '#ff7ac0'], ['HOTEL PALMS', 101, 71, -Math.PI / 2, '#0d2b3a', '#7de8ff'],
   ['EAT · TACOS', -41, 101, Math.PI, '#2b1408', '#ffb03a'], ['AUTO PARTS', 41, -101, 0, '#14202b', '#ffe9a8'],
   ['CLUB NEON', -101, 41, Math.PI / 2, '#1a0d2b', '#ff4fa3'], ['GYM 24/7', 101, -41, -Math.PI / 2, '#0d2417', '#7dff8a'],
+  ['PALMETTO SUBURBS', -281, -41, Math.PI / 2, '#0d2417', '#7dff8a'], ['PORTSIDE', -221, 281, 0, '#14202b', '#ffe9a8'],
+  ['HERON HILLS', -161, -281, 0, '#0d2b3a', '#7de8ff'], ['BEACH →', 101, 281, -Math.PI / 2, '#2b1408', '#ffb03a'],
+  ['RING HIGHWAY', -341, 101, Math.PI / 2, '#101820', '#f7e26b'],
 ]) {
   const bg2 = new THREE.Group(); bg2.position.set(x, 0, z); scene.add(bg2); registerCull(bg2, x, z, 215);
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 11, 8), poleMat);
@@ -839,6 +1146,10 @@ buildHouse(129, -122, 4500, 'Palm Villa', 0xf2e3c8);
 buildHouse(129, -152, 7500, 'Ocean Mansion', 0xf7f0e0);
 buildHouse(-166, 62, 3200, 'Sunset House', 0xf2c9b8, false);
 buildHouse(-166, 112, 9800, 'Skyline Penthouse', 0xd9e6ea, false);
+// outer-district properties (indices 4+; older saves keep their house numbers)
+buildHouse(-318, -62, 2600, 'Palmetto Cottage', 0xcfe3d2, false);
+buildHouse(129, 252, 6200, 'South Beach Villa', 0xf5e6b8);
+buildHouse(-78, -318, 3800, 'Heron Hills Lodge', 0xd9e6ea, false);
 // enterable interiors: store + bank are hollow shells with a real door gap.
 // Walk in physically, or press F/E at the marker to step inside (fade). Inside,
 // aim a gun at the clerk/tellers -> hands up, cash pays out over time.
@@ -932,6 +1243,8 @@ function buildStore(x, z, name, payout, stars, hold, signBg, signFg) {
 }
 buildStore(129, -18, '24/7 STORE', [450, 850], 3, 4, '#0d2b3a', '#7de8ff');
 buildStore(129, -78, 'LIQUOR & SNACKS', [600, 1100], 3, 4.5, '#2b0d2b', '#ff7ac0');
+buildStore(-249, 62, 'SUBURB MART', [500, 950], 3, 4.5, '#0d2417', '#7dff8a'); // Palmetto
+buildStore(129, 192, 'BEACH SUPPLY', [550, 1000], 3, 4.5, '#2b1408', '#ffb03a'); // south beach
 { // bank — hollow, columned, enterable: teller counter, vault, queue ropes
   const g = new THREE.Group(), x = BANK.x, z = BANK.z;
   const wallM = mat(0xe6ddc8, 0.85), innerM = mat(0xf0e8d8, 0.9);
@@ -1239,7 +1552,8 @@ function posePlayer(dt) {
 const player = {
   ...buildCharacter(0x147d8a, 0xc98d64),
   pos: new THREE.Vector3(-30, 0, 38), heading: Math.PI, speed: 0, walkPhase: 0, inCar: null, aiming: false,
-  velX: 0, velZ: 0, vy: 0, grounded: true,
+  velX: 0, velZ: 0, vy: 0, grounded: true, crouching: false, vault: null, ragdollT: 0,
+  emote: null, emoteT: 0, kickT: 0, hitAt: 0,
 };
 scene.add(player.group);
 equipWeaponVisual();
@@ -1372,17 +1686,39 @@ function placeCar(car, x, z, heading) {
   scene.add(car.group); cars.push(car); return car;
 }
 function parkCar(x, z, heading) { return placeCar(buildCar(pick(carColors), pick(['sedan','sedan','suv','sport','muscle','supercar','truck'])), x, z, heading); }
+// Respawn audit fix: EVERY respawn path goes through here so a car can never
+// come back invisible-but-solid (stale culling flag), burnt-painted, flat-tyred
+// or scaled/rotated from its death pose. Culling re-decides visibility from
+// the new position on its next pass (callers also force updateCulling()).
+function resetCarVisual(car, keepColor) {
+  car.exploded = false; car.health = 100; car.speed = 0; car.steer = 0; car.slip = 0;
+  car.tiresPopped = 0; car.pitchVis = 0;
+  if (!keepColor && car.driver !== 'police') car.color = pick(carColors);
+  car.paint.color.set(car.driver === 'police' ? 0x161a20 : car.color);
+  car.paint.roughness = 0.32; car.paint.clearcoat = 1;
+  for (const w of car.wheels) { w.flat = false; w.pivot.position.y = 0.46; w.pivot.scale.set(1, 1, 1); }
+  car.group.visible = true; car.group.scale.set(1, 1, 1);
+  car.group.rotation.set(0, car.heading, 0);
+  car.group.position.copy(car.pos); car.group.position.y = 0;
+  car.group.traverse(o => { o.visible = true; });
+  return car;
+}
+function resetCharacterVisual(c) {
+  c.group.visible = true; c.group.scale.setScalar(1.08);
+  c.group.rotation.set(0, c.group.rotation.y, 0);
+  c.group.traverse(o => { o.visible = true; });
+}
 // Audit fixes: starter car + US right-hand-traffic parked direction
 parkCar(-24.5, 44, Math.PI);
-for (let i = 0; i < 15; i++) {
-  const c = pick(roadCentres), t = rand(-155, 155), lane = pick([-6.4, 6.4]);
-  if (Math.random() < 0.5) parkCar(c + lane, t, lane > 0 ? Math.PI : 0);
-  else parkCar(t, c + lane, lane > 0 ? Math.PI / 2 : -Math.PI / 2);
+for (let i = 0; i < 34; i++) { // parked cars spread over core + outer districts
+  const lane = pick([-6.4, 6.4]);
+  if (Math.random() < 0.5) parkCar(pick(roadX) + lane, rand(-348, 348), lane > 0 ? Math.PI : 0);
+  else parkCar(rand(-348, 140), pick(roadZ) + lane, lane > 0 ? Math.PI / 2 : -Math.PI / 2);
 }
 // traffic cars (driven by AI, stealable)
 function spawnTraffic() {
   const car = buildCar(pick(carColors), pick(['sedan','sedan','suv','sport','muscle','truck']));
-  const vertical = Math.random() < 0.5, c = pick(roadCentres), t = rand(-160, 160);
+  const vertical = Math.random() < 0.5, c = vertical ? pick(roadX) : pick(roadZ), t = vertical ? rand(-348, 348) : rand(-348, 140);
   const dir = pick([1, -1]);
   if (vertical) { car.heading = dir > 0 ? 0 : Math.PI; car.pos.set(c + (dir > 0 ? -4 : 4), 0, t); }
   else { car.heading = dir > 0 ? Math.PI / 2 : -Math.PI / 2; car.pos.set(t, 0, c + (dir > 0 ? 4 : -4)); }
@@ -1391,7 +1727,7 @@ function spawnTraffic() {
   scene.add(car.group); cars.push(car); traffic.push(car);
   return car;
 }
-for (let i = 0; i < 11; i++) spawnTraffic();
+for (let i = 0; i < 15; i++) spawnTraffic();
 // dealership lot: supercars on display (stealable, or buy your own inside)
 [[0xff7a1a,'supercar',-9],[0xff4fa3,'supercar',-3],[0x19b8d6,'sport',3],[0x14181d,'muscle',9]].forEach(([c,k,dz]) => {
   const car = placeCar(buildCar(c, k), DEALER.x - 6, DEALER.z + dz, -Math.PI / 2);
@@ -1408,6 +1744,19 @@ function buildPoliceCar() {
   car.group.add(barL, barR);
   car.lightbar = [barL.material, barR.material];
   car.driver = 'police'; car.active = false; car.group.visible = false;
+  car.mode = 'drive'; car.stuckT = 0; car.ramAt = -99; car.hitAt = -99; car.losT = 0; car.los = true;
+  // Officer who gets out and shoots (fair TTK) instead of the car ramming you.
+  const off = buildCharacter(0x1c2f4a, pick(skinTones));
+  off.upper.add(box(0.66, 0.62, 0.46, mat(0x141c28, 0.85), 0, 0.42, 0, false)); // vest
+  off.upper.add(box(0.5, 0.09, 0.48, mat(0xf7e26b, 0.6), 0, 0.3, 0, false));     // hi-vis stripe
+  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.32, 0.2, 12), mat(0x1c2f4a, 0.85));
+  capTop.position.set(0, 0.5, 0); off.head.add(capTop);
+  off.head.add(box(0.42, 0.05, 0.3, mat(0x10151d, 0.7), 0, 0.42, 0.34, false)); // cap brim
+  const gunModel = buildGunModel('pistol'); off.gun.add(gunModel.group); off.gun.visible = true;
+  off.group.visible = false; scene.add(off.group);
+  car.officer = { ...off, pos: new THREE.Vector3(), heading: 0, health: 100, mode: 'car',
+    burstLeft: 0, nextShotAt: 0, pauseUntil: 0, strafeDir: 1, strafeT: 0, walkPhase: 0,
+    down: false, respawnAt: 0, coverX: 0, coverZ: 0 };
   scene.add(car.group); cars.push(car); police.push(car);
   return car;
 }
@@ -1422,14 +1771,72 @@ function spawnPed() {
   scene.add(ped.group); peds.push(ped); return ped;
 }
 function resetPed(ped, anywhere) {
-  const c = pick(roadCentres), t = anywhere ? rand(-165, 165) : rand(-170, 170);
-  ped.axis = Math.random() < 0.5 ? 'z' : 'x';
-  ped.lane = c + pick([-11.6, 11.6]);
-  if (ped.axis === 'z') ped.pos.set(ped.lane, 0, t); else ped.pos.set(t, 0, ped.lane);
-  ped.dir = pick([1, -1]); ped.down = 0; ped.flee = 0;
-  ped.group.visible = true; ped.group.rotation.set(0, 0, 0);
+  for (let tries = 0; tries < 20; tries++) {
+    ped.axis = Math.random() < 0.5 ? 'z' : 'x';
+    ped.lane = (ped.axis === 'z' ? pick(roadX) : pick(roadZ)) + pick([-11.6, 11.6]);
+    const t = ped.axis === 'z' ? rand(-352, 352) : rand(-352, 140);
+    if (ped.axis === 'z') ped.pos.set(ped.lane, 0, t); else ped.pos.set(t, 0, ped.lane);
+    if (anywhere || ped.pos.distanceTo(player.pos) > 42) break; // no pop-in beside the player
+  }
+  ped.dir = pick([1, -1]); ped.down = 0; ped.flee = 0; ped.respawnAt = 0;
+  ped.heading = ped.axis === 'z' ? (ped.dir > 0 ? 0 : Math.PI) : (ped.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+  resetCharacterVisual(ped); // visible + upright + correct scale (was: death pose kept)
+  ped.group.position.set(ped.pos.x, 0, ped.pos.z);
+  ped.group.rotation.y = ped.heading;
+  animateWalk(ped, 0, 0);
 }
-for (let i = 0; i < 20; i++) spawnPed();
+for (let i = 0; i < 26; i++) spawnPed();
+
+// ---------- health / armor pickups (spread over every district) ----------
+const pickups = [];
+{
+  const spots = [
+    ['armor', -30, 62], ['health', 62, -62], ['armor', 118, 14], ['health', -118, -118],
+    ['armor', -282, 32], ['health', -222, -122], ['armor', -312, 242], ['health', -62, 282],
+    ['armor', 32, 312], ['health', 182, 122], ['armor', 186, -212], ['health', -122, -282],
+    ['armor', -272, -272], ['health', 92, -312], ['armor', -342, 92], ['health', 142, 342],
+  ];
+  for (const [kind, x, z] of spots) {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.09, 8, 28),
+      new THREE.MeshBasicMaterial({ color: kind === 'armor' ? 0x3fa9ff : 0x2eff7a }));
+    ring.rotation.x = Math.PI / 2; ring.position.y = 0.16; g.add(ring);
+    if (kind === 'armor') {
+      g.add(box(0.78, 0.95, 0.4, mat(0x2456a6, 0.6, 0.3), 0, 1.05, 0));
+      g.add(box(0.82, 0.2, 0.44, mat(0xf7e26b, 0.6), 0, 0.82, 0, false));
+    } else {
+      g.add(box(0.95, 0.7, 0.45, mat(0xf4f4f4, 0.6), 0, 1.0, 0));
+      g.add(box(0.62, 0.2, 0.5, mat(0xd7263d, 0.6), 0, 1.0, 0, false));
+      g.add(box(0.2, 0.56, 0.5, mat(0xd7263d, 0.6), 0, 1.0, 0, false));
+    }
+    g.position.set(x, 0, z); scene.add(g);
+    pickups.push({ kind, x, z, group: g, active: true, respawnAt: 0, phase: rand(0, 9) });
+  }
+}
+function updatePickups(dt) {
+  for (const pk of pickups) {
+    if (!pk.active) {
+      pk.respawnAt -= dt;
+      if (pk.respawnAt <= 0) { // respawn fully visible, normal scale (audit fix)
+        pk.active = true; pk.group.visible = true; pk.group.scale.set(1, 1, 1);
+        pk.group.traverse(o => { o.visible = true; });
+      }
+      continue;
+    }
+    pk.group.rotation.y += dt * 1.8;
+    pk.group.position.y = 0.12 + Math.sin(G.elapsed * 2.6 + pk.phase) * 0.1;
+    if (!G.dead && player.pos.distanceToSquared(pk.group.position) < 4.4) {
+      if (pk.kind === 'health') G.bandages = Math.min(6, G.bandages + 1);
+      if (pk.kind === 'armor' && G.armor < 100) {
+        G.armor = 100; toast('🛡 Armor restored', 1400);
+      } else if (pk.kind === 'health' && G.health < 100) {
+        G.health = 100; toast('✚ Health restored', 1400);
+      } else continue; // already full: leave it for later
+      pk.active = false; pk.respawnAt = 45; pk.group.visible = false;
+      AudioSys.ding(); refreshHUD(true);
+    }
+  }
+}
 
 // ---------- audio (WebAudio synth, no files) ----------
 // Overhaul: everything routes through a master gain -> compressor (no clipping),
@@ -1645,7 +2052,20 @@ const els = { money: $('money'), health: $('healthfill'), clock: $('clock'), sta
   prompt: $('prompt'), speedo: $('speedo'), speed: $('speed'), objective: $('objective'), toast: $('toast'),
   phone: $('phone'), crosshair: $('crosshair'), bustWrap: $('bustWrap'), bustFill: $('bustFill'),
   wasted: $('wasted'), wastedText: $('wastedText'), net: $('netStatus'), quality: $('qualityBtn'),
-  fps: $('fps'), hitmarker: $('hitmarker'), fade: $('fade') };
+  fps: $('fps'), hitmarker: $('hitmarker'), fade: $('fade'), healthArc: $('healthArc'),
+  armorArc: $('armorArc'), armorFill: $('armorfill'), pause: $('pause'), district: $('district'),
+  dmgVin: $('dmgVin'), wastedSub: $('wastedSub') };
+let pauseOpen = false;
+$('resumeBtn')?.addEventListener('click', () => togglePause(false));
+$('clearWaypointBtn')?.addEventListener('click', () => { G.waypoint = null; drawBigMap(); drawMinimap(); });
+function togglePause(force) {
+  const show = force ?? !pauseOpen;
+  if (show && (!G.started || G.dead)) return;
+  pauseOpen = show; G.paused = show;
+  els.pause.style.display = show ? 'flex' : 'none';
+  if (show) { clearKeys(); exitPointerLock(); drawBigMap(); }
+  else tryPointerLock();
+}
 let toastTimer = 0;
 function toast(text, ms = 2400) {
   els.toast.textContent = text; els.toast.style.opacity = 1;
@@ -1656,11 +2076,18 @@ function refreshHUD(force) {
   if (!force && performance.now() - lastHudAt < 120) { hudDirty = true; return; }
   hudDirty = false; lastHudAt = performance.now();
   els.money.textContent = '$' + Math.round(G.money).toLocaleString();
-  els.health.style.width = clamp(G.health, 0, 100) + '%';
+  if (els.health) els.health.style.width = clamp(G.health, 0, 100) + '%';
+  if (els.armorFill) els.armorFill.style.width = clamp(G.armor, 0, 100) + '%';
+  // GTA-style health (green) + armor (blue) arcs around the circular minimap
+  const arc = (el, val, circ) => { if (el) el.style.strokeDashoffset = (circ * (1 - clamp(val, 0, 100) / 100)).toFixed(1); };
+  arc(els.healthArc, G.health, 527.8); arc(els.armorArc, G.armor, 477.5);
   els.stars.textContent = G.wanted ? '★'.repeat(G.wanted) + '☆'.repeat(5 - G.wanted) : '';
-  const w = curWeapon(), a = curAmmo(); els.weapon.textContent = w.melee ? `${w.icon} ${w.name}` : `${w.icon} ${w.name} · ${a.mag} / ${a.reserve}`;
+  els.stars.style.opacity = G.wanted ? 1 : 0.25;
+  const w = curWeapon(), a = curAmmo();
+  els.weapon.innerHTML = w.melee ? `${w.icon} ${w.name}`
+    : `${w.icon} ${w.name} <span class="ammo">${a.mag}<small> / ${a.reserve}</small></span>`;
   const hh = Math.floor(G.minutes / 60) % 24, mm2 = Math.floor(G.minutes % 60);
-  els.clock.textContent = `VICE BAY · ${String(hh).padStart(2, '0')}:${String(mm2).padStart(2, '0')}`;
+  els.clock.textContent = `${(G.district || 'VICE BAY').toUpperCase()} · ${String(hh).padStart(2, '0')}:${String(mm2).padStart(2, '0')}`;
 }
 function addMoney(n, label) {
   G.money = Math.max(0, G.money + n); refreshHUD(); persist();
@@ -1668,8 +2095,19 @@ function addMoney(n, label) {
   if (n > 0) AudioSys.ding();
 }
 function damage(n, cause) {
-  if (G.dead || !G.started) return;
-  G.health -= n; refreshHUD();
+  if (G.dead || !G.started || n <= 0) return;
+  G.lastDamageAt = G.elapsed;
+  if (G.bandageT > 0) { G.bandageT = 0; toast('Bandage interrupted!', 1100); }
+  if (n >= 15 && !player.inCar && player.ragdollT <= 0) flop(1.15); // knockdown
+  // Armor soaks 65% of a hit until it runs out (officer TTK stays long).
+  if (G.armor > 0) {
+    const soaked = Math.min(G.armor, n * 0.65);
+    G.armor -= soaked; n -= soaked;
+  }
+  G.health -= n;
+  if (els.dmgVin) { els.dmgVin.style.opacity = Math.min(0.85, 0.25 + n / 28);
+    setTimeout(() => els.dmgVin.style.opacity = 0, 130); }
+  refreshHUD(true);
   if (G.health <= 0) { G.health = 0; die('WASTED'); }
 }
 function die(word) {
@@ -1677,19 +2115,37 @@ function die(word) {
   G.dead = true;
   if (G.robbery) { G.robbery.target.handsUp = false; G.robbery = null; }
   G.inside = null; AudioSys.alarm(false);
-  els.wastedText.textContent = word; els.wasted.style.display = 'flex';
+  els.wastedText.textContent = word;
+  if (els.wastedSub) els.wastedSub.textContent = word === 'BUSTED'
+    ? 'The officers got you — fine paid, released at the station'
+    : 'Patched up at the hospital — watch the armor blips';
+  els.wasted.className = word === 'BUSTED' ? 'busted' : 'wasted';
+  els.wasted.style.display = 'flex';
+  togglePause(false);
   AudioSys.beep(220, 1.1, 'sawtooth', 0.14, 55);
   const fine = word === 'BUSTED' ? Math.min(250, Math.round(G.money * 0.1)) : Math.min(150, Math.round(G.money * 0.06));
   setTimeout(() => {
     G.money = Math.max(0, G.money - fine);
-    G.health = 100; G.wanted = 0; G.bust = 0; cancelMission(true);
+    G.health = 100; G.armor = word === 'BUSTED' ? 0 : 50;
+    G.wanted = 0; G.bust = 0; G.escapeT = 0; cancelMission(true);
     if (player.inCar) exitCar(true);
     // hospital (wasted) / police station (busted) respawn
     const homePos = word !== 'BUSTED' && G.home != null && typeof HOUSES !== 'undefined' && HOUSES[G.home] ? HOUSES[G.home].door : null;
     if (homePos) player.pos.set(homePos.x, 0, homePos.z); else player.pos.set(word === 'BUSTED' ? 34 : -34, 0, word === 'BUSTED' ? -38 : 96);
-    player.heading = Math.PI; player.group.visible = true;
+    player.heading = Math.PI;
     player.velX = player.velZ = player.vy = 0; player.grounded = true; player.pos.y = 0;
-    for (const p of police) { p.active = false; p.group.visible = false; p.speed = 0; }
+    // Respawn audit: player + gun + officers all reset to a known-visible state,
+    // and culling is re-run NOW so nothing near spawn is invisible-but-solid.
+    resetCharacterVisual(player);
+    player.group.position.copy(player.pos); player.group.rotation.y = player.heading;
+    player.gun.visible = !!playerGun;
+    if (playerGun?.flash) playerGun.flash.material.opacity = 0;
+    for (const p of police) {
+      p.active = false; p.group.visible = false; p.speed = 0; p.mode = 'drive';
+      if (p.officer) { p.officer.mode = 'car'; p.officer.down = false; p.officer.health = 100;
+        p.officer.group.visible = false; }
+    }
+    updateCulling();
     G.dead = false; els.wasted.style.display = 'none';
     toast(word === 'BUSTED' ? `Released · fine $${fine}` : `Hospital bill $${fine}`);
     refreshHUD(); persist();
@@ -1699,7 +2155,7 @@ function commitCrime(stars, label) {
   if (G.dead) return;
   const before = G.wanted;
   G.wanted = clamp(Math.max(G.wanted, stars) + (G.elapsed - G.lastCrimeAt < 6 && stars >= 2 ? 1 : 0), 0, 5);
-  G.lastCrimeAt = G.elapsed;
+  G.lastCrimeAt = G.elapsed; G.lastSeenAt = G.elapsed; G.escapeT = 0;
   if (G.wanted > before) toast(`★ WANTED ${'★'.repeat(G.wanted)}${label ? ' · ' + label : ''}`, 1800);
   refreshHUD();
 }
@@ -1718,6 +2174,7 @@ function tryPointerLock() {
   if (pointerLocked || lockDenied || !G.started || G.dead) return;
   if (typeof wheelOpen !== 'undefined' && wheelOpen) return;
   if (typeof menuOpen !== 'undefined' && menuOpen) return;
+  if (pauseOpen) return;
   if (els.phone.style.display === 'block') return;
   if (!matchMedia('(pointer: fine)').matches) return; // touch devices keep drag camera
   const el = renderer.domElement;
@@ -1733,9 +2190,17 @@ function tryPointerLock() {
   }
 }
 document.addEventListener('pointerlockchange', () => {
+  const wasLocked = pointerLocked;
   pointerLocked = document.pointerLockElement === renderer.domElement;
   if (pointerLocked) lockFailures = 0;
-  else if (!mouseButtons) { aiming = false; mouseDown = false; dragging = false; } // Esc released the mouse (keep state if buttons still physically held; mousemove re-syncs)
+  else if (!mouseButtons) { aiming = false; mouseDown = false; dragging = false; }
+  // Esc while pointer-locked never reaches keydown (browser eats it to exit
+  // lock), so an unexpected lock loss IS the Esc-pause signal. Menus, the
+  // weapon wheel and the phone exit lock on purpose and are exempt.
+  if (wasLocked && !pointerLocked && G.started && !G.dead && !pauseOpen &&
+      !menuOpen && !wheelOpen && els.phone.style.display !== 'block' &&
+      chatInputEl.style.display !== 'block' && G.elapsed > 1.5)
+    togglePause(true);
 });
 document.addEventListener('pointerlockerror', () => {
   if (++lockFailures >= 3) lockDenied = true; // e.g. iframe without permission: drag+shoot mode
@@ -1758,19 +2223,48 @@ addEventListener('keydown', e => {
     else toggleCar();
   }
   if (e.code === 'KeyM') togglePhone();
+  if (e.code === 'KeyP' || e.code === 'KeyN') { togglePause(); return; }
+  if (pauseOpen && e.code !== 'Escape') return; // paused: only P/N/Esc do anything
   if (e.code === 'KeyF') interact();
-  if (e.code === 'KeyH') AudioSys.horn();
+  if (e.code === 'KeyH') { if (player.inCar) AudioSys.horn(); else openEmoteMenu(); } // horn in car, emotes on foot
+  if (e.code === 'KeyC' && !player.inCar) { player.crouching = !player.crouching;
+    toast(player.crouching ? 'Crouching — harder to hit' : 'Standing', 800); }
+  if (e.code === 'KeyG' && !player.inCar) flop(1.7);
+  if (e.code === 'KeyX' && !player.inCar) kick();
+  if (e.code === 'KeyV') toggleFirstPerson();
+  if (e.code === 'KeyT' && !player.inCar) talkToPed();
+  if (e.code === 'KeyB') useBandage();
+  if (e.code === 'KeyQ' && !player.inCar) startThrowableAim(e.shiftKey ? 'bottle' : 'grenade');
   if (e.code === 'KeyR') reload();
-  if (e.code === 'Tab') { e.preventDefault(); if (!player.inCar) openWheel(); }
+  if (e.code === 'Tab') { // tap = full map, hold = weapon wheel
+    e.preventDefault();
+    tabDownAt = performance.now();
+    clearTimeout(tabTimer);
+    tabTimer = setTimeout(() => { if (keys.Tab && !player.inCar && !pauseOpen) openWheel(); }, 280);
+  }
   if (e.code === 'Space' && !player.inCar) jumpQueued = true;
-  if (e.code === 'Backquote' || e.code === 'F2') { e.preventDefault(); fpsShown = !fpsShown;
+  if (e.code === 'Backquote') { e.preventDefault(); openSpawnMenu(); } // sandbox menu (~)
+  if (e.code === 'F2') { e.preventDefault(); fpsShown = !fpsShown;
     els.fps.style.display = fpsShown ? 'block' : 'none'; }
-  if (e.code === 'Escape') { closeMenu(); closeWheel(false); togglePhone(false); }
+  if (e.code === 'Escape') {
+    if (pauseOpen) togglePause(false);
+    else if (menuOpen || wheelOpen || els.phone.style.display === 'block') { closeMenu(); closeWheel(false); togglePhone(false); }
+    else togglePause(true); // Esc = pause map (when the browser delivers the key)
+  }
   if (['Digit1','Digit2','Digit3','Digit4','Digit5'].includes(e.code)) { G.weapon = +e.code.slice(-1) - 1; equipWeaponVisual(); refreshHUD(); persist(); toast(`${curWeapon().icon} ${curWeapon().name}`, 900); }
   if (e.code === 'KeyO') cycleQuality();
   if (e.code === 'Enter') openChat();
 });
-addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Tab') closeWheel(true); });
+let tabDownAt = 0, tabTimer = 0;
+addEventListener('keyup', e => {
+  keys[e.code] = false;
+  if (e.code === 'Tab') {
+    clearTimeout(tabTimer);
+    if (wheelOpen) closeWheel(true);
+    else if (performance.now() - tabDownAt < 280 && G.started && !G.dead) togglePause(); // tap = map
+  }
+  if (e.code === 'KeyQ') releaseThrowable();
+});
 // AIM+SHOOT ROOT CAUSE (Kevin: "when i aim i cannot shoot"): Pointer Events only
 // fire pointerdown for the FIRST button pressed. Pressing LMB while RMB is held
 // fires NO pointerdown -- only mousedown + a buttons-bitmask change. The old
@@ -1793,7 +2287,7 @@ function syncMouseButtons(e) {
     if (e.pointerId != null) try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* noop */ }
   }
   if (!mouseButtons) dragging = false;
-  const menusClosed = !wheelOpen && !menuOpen && els.phone.style.display !== 'block';
+  const menusClosed = !wheelOpen && !menuOpen && !pauseOpen && els.phone.style.display !== 'block';
   const needsLock = !pointerLocked && !lockDenied && menusClosed &&
     typeof matchMedia !== 'undefined' && matchMedia('(pointer: fine)').matches;
   if (rightEdge && needsLock) tryPointerLock(); // aiming click also captures the mouse
@@ -1906,10 +2400,257 @@ if ('ontouchstart' in window) document.body.classList.add('touch');
   renderer.domElement.addEventListener('touchend', endT); renderer.domElement.addEventListener('touchcancel', endT);
 }
 
+// ---------- sandbox / character actions (original implementations) ----------
+function flop(dur = 1.7) { // ragdoll-lite: fall, slide with friction, get up
+  if (player.inCar || G.dead || player.vault) return;
+  player.ragdollT = Math.max(player.ragdollT, dur);
+  player.crouching = false;
+  AudioSys.noise(0.14, 0.2, 500);
+}
+function kick() {
+  if (player.ragdollT > 0 || player.vault) return;
+  player.kickT = 0.38; gunKick = Math.max(gunKick, 0.5);
+  AudioSys.noise(0.09, 0.18, 650);
+  const fx = Math.sin(player.heading), fz = Math.cos(player.heading);
+  for (const ped of peds) {
+    if (ped.down) continue;
+    const dx = ped.pos.x - player.pos.x, dz = ped.pos.z - player.pos.z;
+    if (Math.hypot(dx, dz) < 2.5 && dx * fx + dz * fz > 0) {
+      ped.down = 1; ped.respawnAt = 14;
+      ped.group.rotation.x = -Math.PI / 2; ped.group.position.y = 0.35;
+      commitCrime(2, 'Assault'); toast('🦵 Kicked!', 1200); showHitmarker(true);
+    }
+  }
+  for (const car of cars) {
+    if (car.driver === 'police' && !car.active) continue;
+    const off = car.officer;
+    if (off && off.mode === 'foot' && !off.down && off.pos.distanceTo(player.pos) < 2.6) {
+      off.health -= 22; commitCrime(3, 'Kicked an officer'); showHitmarker(off.health <= 0);
+      if (off.health <= 0) { off.down = true; off.respawnAt = 11;
+        off.group.rotation.x = -Math.PI / 2; off.group.position.y = 0.35; toast('Officer down!', 1400); }
+    } else if (car.pos.distanceTo(player.pos) < 3.2) {
+      damageCar(car, 9, null); showHitmarker(false); AudioSys.crash(false);
+    }
+  }
+}
+function toggleFirstPerson() {
+  G.firstPerson = !G.firstPerson;
+  player.head.visible = !G.firstPerson; // body/gun stay visible below the camera
+  toast(G.firstPerson ? '👁 First-person (V to exit)' : 'Third-person', 1200);
+}
+function tryVault() {
+  // Space near a low obstacle (car, dumpster, wall base) vaults over it if the
+  // landing side is clear; otherwise it is a normal jump.
+  const fx = Math.sin(player.heading), fz = Math.cos(player.heading);
+  const aheadX = player.pos.x + fx * 1.35, aheadZ = player.pos.z + fz * 1.35;
+  const landX = player.pos.x + fx * 3.1, landZ = player.pos.z + fz * 3.1;
+  const carAhead = cars.some(c => !(c.driver === 'police' && !c.active) &&
+    Math.hypot(c.pos.x - aheadX, c.pos.z - aheadZ) < 2.1);
+  const blocked = carAhead || insideCollider(aheadX, aheadZ, 0.15);
+  const landFree = !insideCollider(landX, landZ, 0.45) &&
+    landX > BOUND.minX && landX < BOUND.maxX && Math.abs(landZ) < BOUND.maxZ;
+  if (blocked && landFree && player.grounded && player.ragdollT <= 0) {
+    player.vault = { t: 0, dur: 0.46,
+      fromX: player.pos.x, fromZ: player.pos.z, toX: landX, toZ: landZ };
+    player.crouching = false;
+    AudioSys.noise(0.1, 0.12, 900);
+    return true;
+  }
+  return false;
+}
+function openSpawnMenu() {
+  if (!G.started || G.dead || pauseOpen) return;
+  openMenu(`<h3>🛠 SANDBOX SPAWN</h3><p>Balance $${Math.round(G.money).toLocaleString()} · bandages ${G.bandages} · grenades ${G.throwables.grenade} · bottles ${G.throwables.bottle}</p>` +
+    [['car-sedan', '🚗 Spawn sedan'], ['car-sport', '🏎 Spawn sports coupe'],
+     ['car-super', '🚀 Spawn supercar'], ['ammo', '🔫 Full ammo + throwables'],
+     ['heal', '✚ Health + armor + bandages'], ['cash', '💵 +$1,000'],
+     ['clear', '★ Clear wanted level'], ['close', 'Close (~ / Esc)']]
+    .map(([act, label]) => `<button data-act="${act}"><span>${label}</span></button>`).join(''));
+  menuEl.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    const act = b.dataset.act;
+    if (act.startsWith('car-')) {
+      const kind = act === 'car-super' ? 'supercar' : act === 'car-sport' ? 'sport' : 'sedan';
+      const fx = Math.sin(player.heading), fz = Math.cos(player.heading);
+      const car = placeCar(buildCar(pick(carColors), kind),
+        player.pos.x + fx * 6, player.pos.z + fz * 6, player.heading);
+      car.stolen = true; resetCarVisual(car); updateCulling();
+      toast('Spawned — press E to drive', 1600);
+    } else if (act === 'ammo') {
+      for (const id of ['pistol', 'smg', 'rifle']) G.ammoState[id].reserve += 240;
+      G.throwables.grenade += 3; G.throwables.bottle += 6; toast('Ammo + throwables stocked', 1500);
+    } else if (act === 'heal') {
+      G.health = 100; G.armor = 100; G.bandages = Math.min(6, G.bandages + 3); toast('Fully patched up', 1500);
+    } else if (act === 'cash') { addMoney(1000, 'Sandbox'); }
+    else if (act === 'clear') {
+      G.wanted = 0; G.bust = 0;
+      for (const c2 of police) if (c2.active) {
+        if (c2.officer.mode === 'foot') c2.officer.mode = 'return';
+        c2.leaving = true;
+      }
+      toast('Heat cleared', 1400);
+    }
+    closeMenu(); refreshHUD(true); persist();
+  }));
+}
+function openEmoteMenu() {
+  if (!G.started || G.dead || pauseOpen) return;
+  openMenu(`<h3>🕺 EMOTES</h3><p>Pick one — H on foot (horn stays H in a car).</p>` +
+    [['wave', '👋 Wave'], ['dance', '🕺 Dance'], ['taunt', '😤 Taunt'], ['point', '👉 Point'], ['close', 'Close']]
+    .map(([act, label]) => `<button data-act="${act}"><span>${label}</span></button>`).join(''));
+  menuEl.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.act !== 'close') { player.emote = b.dataset.act; player.emoteT = 2.6; }
+    closeMenu();
+  }));
+}
+const PED_LINES = [
+  '“Nice day in Vice Bay, huh?”', '“Watch it — cops have been everywhere.”',
+  '“You seen the new beachfront villas? Unreal.”', '“I’m just trying to get to work, man.”',
+  '“That ring highway saves me twenty minutes.”', '“Heard the bank got hit again…”',
+  '“Palmetto’s quiet. Too quiet.”', '“Heron Hills at sunset. Trust me.”',
+  '“You look like trouble. No offence.”', '“Armor blips are blue, health is green. Stay alive.”',
+];
+function talkToPed() {
+  let best = null, bd = 4.6;
+  for (const ped of peds) {
+    if (ped.down) continue;
+    const d = ped.pos.distanceTo(player.pos);
+    if (d < bd) { bd = d; best = ped; }
+  }
+  const el = $('dialogue');
+  if (!best) { toast('Nobody close enough to talk to (T)', 1200); return; }
+  best.heading = Math.atan2(player.pos.x - best.pos.x, player.pos.z - best.pos.z);
+  best.flee = G.wanted >= 3 ? 1.8 : 0; // wanted? they want no part of it
+  const line = G.wanted >= 3 ? '“Stay away from me!”' : pick(PED_LINES);
+  if (el) { el.textContent = `💬 ${line}`; el.style.display = 'block';
+    clearTimeout(talkToPed._t); talkToPed._t = setTimeout(() => el.style.display = 'none', 3600); }
+  AudioSys.beep(620, 0.09, 'sine', 0.07);
+}
+function useBandage() {
+  if (G.dead || G.bandageT > 0) return;
+  if (G.health >= 100) { toast('Health already full', 1000); return; }
+  if (G.bandages <= 0) { toast('No bandages — green pickups restock (B)', 1600); return; }
+  G.bandages--; G.bandageT = 3;
+  toast(`🩹 Bandaging… (${G.bandages} left)`, 1600);
+}
+function updateBandage(dt) {
+  if (G.bandageT <= 0) return;
+  G.bandageT -= dt;
+  G.health = Math.min(100, G.health + dt * 15); // +45 over 3s, interrupted by damage
+  refreshHUD();
+  if (G.bandageT <= 0) toast('🩹 Patched up', 1100);
+}
+// Throwables: hold Q = grenade, Shift+Q = bottle. Arc preview while held,
+// release to throw. Grenade = AoE blast; bottle = splash + scare.
+const throwState = { aiming: null, projectiles: [] };
+const arcDots = [];
+{
+  const geo = new THREE.SphereGeometry(0.11, 8, 6);
+  const m = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.9 });
+  for (let i = 0; i < 18; i++) {
+    const d = new THREE.Mesh(geo, m); d.visible = false; scene.add(d); arcDots.push(d);
+  }
+}
+function throwVelocity() {
+  const fx = -Math.sin(camYawT), fz = -Math.cos(camYawT);
+  const elev = clamp(0.62 - camPitchT, 0.12, 0.95), speed = 19;
+  return new THREE.Vector3(fx * Math.cos(elev) * speed, Math.sin(elev) * speed,
+    fz * Math.cos(elev) * speed);
+}
+function startThrowableAim(kind) {
+  if (throwState.aiming || player.ragdollT > 0) return;
+  if (G.throwables[kind] <= 0) {
+    toast(kind === 'grenade' ? 'No grenades — spawn menu ~ restocks' : 'No bottles left', 1500);
+    return;
+  }
+  throwState.aiming = kind;
+  toast(kind === 'grenade' ? '💣 Grenade — release Q to throw' : '🍾 Bottle — release Q to throw', 1300);
+}
+function releaseThrowable() {
+  const kind = throwState.aiming;
+  throwState.aiming = null;
+  for (const d of arcDots) d.visible = false;
+  if (!kind || G.dead || player.inCar) return;
+  G.throwables[kind]--;
+  const mesh = kind === 'grenade'
+    ? new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), mat(0x2e4a2e, 0.6, 0.4))
+    : new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.42, 9),
+        new THREE.MeshStandardMaterial({ color: 0x2e7d4f, roughness: 0.15, metalness: 0.2 }));
+  mesh.castShadow = true;
+  mesh.position.set(player.pos.x, 1.6, player.pos.z);
+  scene.add(mesh);
+  throwState.projectiles.push({ kind, mesh, vel: throwVelocity(), fuse: kind === 'grenade' ? 1.6 : 99 });
+  AudioSys.noise(0.12, 0.14, 1100);
+}
+function explodeThrowable(pr) {
+  const pos = pr.mesh.position;
+  if (pr.kind === 'bottle') {
+    spawnParticles(pos, 26, 0x7de8ff, 4.5, 0.7, 0.12, -7, 3);
+    spawnParticles(pos, 14, 0x2e7d4f, 3.5, 0.6, 0.08, -9, 2.5);
+    AudioSys.noise(0.22, 0.3, 2600);
+    for (const ped of peds) if (!ped.down && ped.pos.distanceTo(pos) < 9) ped.flee = 2;
+    if (policeNear(55)) commitCrime(1, 'Bottle thrown');
+    return;
+  }
+  spawnParticles(pos, 44, 0xff7a2a, 9, 1.0, 0.4, -2, 8);
+  spawnParticles(pos, 26, 0x2b2f36, 4, 2.2, 0.5, 2.2, 4);
+  AudioSys.boom();
+  const R = 7.5;
+  const pd = player.pos.distanceTo(pos);
+  if (pd < R) damage(Math.round((1 - pd / R) * 24) + 2, 'grenade'); // capped self-damage
+  for (const car of cars) {
+    if (car.driver === 'police' && !car.active) continue;
+    const d = car.pos.distanceTo(pos);
+    if (d < R + 2) damageCar(car, Math.round((1 - d / (R + 2)) * 70) + 8, null);
+  }
+  for (const ped of peds) if (!ped.down && ped.pos.distanceTo(pos) < R) {
+    ped.down = 1; ped.respawnAt = 16;
+    ped.group.rotation.x = -Math.PI / 2; ped.group.position.y = 0.35;
+  }
+  for (const cop of police) {
+    const off = cop.officer;
+    if (off.mode === 'foot' && !off.down && off.pos.distanceTo(pos) < R) {
+      off.health -= 60;
+      if (off.health <= 0) { off.down = true; off.respawnAt = 11;
+        off.group.rotation.x = -Math.PI / 2; off.group.position.y = 0.35; }
+    }
+  }
+  commitCrime(3, 'Explosion');
+}
+function updateThrowables(dt) {
+  if (throwState.aiming) { // dotted arc preview
+    const vel = throwVelocity();
+    const p0 = new THREE.Vector3(player.pos.x, 1.6, player.pos.z);
+    arcDots.forEach((d, i) => {
+      const t = (i + 1) * 0.11;
+      d.position.set(p0.x + vel.x * t, Math.max(0.12, p0.y + vel.y * t - 11 * t * t), p0.z + vel.z * t);
+      d.visible = true;
+    });
+  }
+  for (let i = throwState.projectiles.length - 1; i >= 0; i--) {
+    const pr = throwState.projectiles[i];
+    pr.vel.y -= 22 * dt;
+    pr.mesh.position.addScaledVector(pr.vel, dt);
+    pr.mesh.rotation.x += dt * 9; pr.mesh.rotation.z += dt * 5;
+    pr.fuse -= dt;
+    const hitGround = pr.mesh.position.y <= 0.16;
+    if (hitGround && pr.kind === 'grenade' && pr.fuse > 0.25) {
+      pr.mesh.position.y = 0.16; pr.vel.y = Math.abs(pr.vel.y) * 0.42; // bounce, fuse keeps burning
+      pr.vel.x *= 0.72; pr.vel.z *= 0.72;
+    }
+    if ((hitGround && pr.kind === 'bottle') || pr.fuse <= 0) {
+      explodeThrowable(pr);
+      scene.remove(pr.mesh);
+      throwState.projectiles.splice(i, 1);
+    }
+  }
+}
+
 // ---------- enter / exit car ----------
 function nearestCar(maxD = 4.4) {
   let best = null, bd = maxD;
   for (const car of cars) {
+    if (car.exploded) continue;
+    if (car.driver === 'police' && !car.active) continue; // hidden pool cars are not solid/enterable
     const d = car.pos.distanceTo(player.pos);
     if (d < bd) { bd = d; best = car; }
   }
@@ -1923,7 +2664,7 @@ function enterCar() {
     car.driver = null;
     const i = traffic.indexOf(car); if (i >= 0) traffic.splice(i, 1);
     commitCrime(2, 'Carjacking'); toast('Carjacked!', 1400);
-    setTimeout(() => { if (traffic.length < 11) spawnTraffic(); }, 4000);
+    setTimeout(() => { if (traffic.length < 15) spawnTraffic(); }, 4000);
   } else if (car.driver === 'police') { commitCrime(3, 'Stole a police car'); car.active = false; car.driver = null; }
   else if (!car.stolen && car !== cars[0]) { car.stolen = true; if (policeNear(55)) commitCrime(1, 'Vehicle theft'); }
   player.inCar = car; player.velX = player.velZ = 0;
@@ -1948,10 +2689,37 @@ function isNight() { const h = G.minutes / 60; return h < 6.2 || h > 19.2; }
 
 // ---------- on foot ----------
 function updateOnFoot(dt) {
+  // vault / ragdoll-lite take over movement briefly
+  if (player.vault) {
+    const v = player.vault; v.t += dt;
+    const t = Math.min(1, v.t / v.dur);
+    player.pos.x = lerp(v.fromX, v.toX, t);
+    player.pos.z = lerp(v.fromZ, v.toZ, t);
+    player.pos.y = Math.sin(t * Math.PI) * 1.25;
+    player.speed = 6.5;
+    player.group.position.copy(player.pos);
+    player.group.rotation.set(Math.sin(t * Math.PI) * 0.5, player.heading, 0);
+    if (t >= 1) { player.vault = null; player.pos.y = 0; landDip = 0.7;
+      player.group.rotation.x = 0; }
+    return;
+  }
+  if (player.ragdollT > 0) {
+    player.ragdollT -= dt;
+    player.velX *= Math.exp(-dt * 3.2); player.velZ *= Math.exp(-dt * 3.2);
+    player.pos.x += player.velX * dt; player.pos.z += player.velZ * dt;
+    collide(player.pos, 0.55);
+    player.speed = Math.hypot(player.velX, player.velZ);
+    const fall = clamp((1.7 - player.ragdollT) * 4, 0, 1) * clamp(player.ragdollT * 2.2, 0, 1);
+    player.group.position.set(player.pos.x, 0.32 * fall, player.pos.z);
+    player.group.rotation.set(-Math.PI / 2 * fall, player.heading, Math.sin(G.elapsed * 7) * 0.08 * fall);
+    if (player.ragdollT <= 0) { player.group.rotation.set(0, player.heading, 0);
+      player.group.scale.setScalar(1.08); }
+    return;
+  }
   let fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - touchAxis.y;
   let strafe = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + touchAxis.x;
   fwd = clamp(fwd, -1, 1); strafe = clamp(strafe, -1, 1);
-  const sprint = (keys.ShiftLeft || keys.ShiftRight) && aimBlend < 0.4;
+  const sprint = (keys.ShiftLeft || keys.ShiftRight) && aimBlend < 0.4 && !player.crouching;
   const moving = Math.abs(fwd) > 0.08 || Math.abs(strafe) > 0.08;
   const sin = Math.sin(camYawT), cos = Math.cos(camYawT);
   const fx = -sin, fz = -cos, rx = cos, rz = -sin; // camera forward / right on the ground
@@ -1965,7 +2733,7 @@ function updateOnFoot(dt) {
     } else {
       let mx = fx * fwd + rx * strafe, mz = fz * fwd + rz * strafe;
       const len = Math.hypot(mx, mz) || 1;
-      const mag = Math.min(1, Math.hypot(fwd, strafe)) * (sprint ? 9.4 : 5.3);
+      const mag = Math.min(1, Math.hypot(fwd, strafe)) * (player.crouching ? 2.6 : sprint ? 9.4 : 5.3);
       desX = mx / len * mag; desZ = mz / len * mag;
     }
   }
@@ -1976,7 +2744,7 @@ function updateOnFoot(dt) {
   player.velZ += (desZ - player.velZ) * vk;
   if (jumpQueued) {
     jumpQueued = false;
-    if (player.grounded) { player.vy = 7.4; player.grounded = false; }
+    if (player.grounded && !tryVault()) { player.vy = 7.4; player.grounded = false; player.crouching = false; }
   }
   if (!player.grounded) {
     player.vy -= 22 * dt;
@@ -1990,13 +2758,19 @@ function updateOnFoot(dt) {
   player.pos.z += player.velZ * dt;
   collide(player.pos, 0.55);
   for (const car of cars) {
+    if (car.driver === 'police' && !car.active) continue; // invisible pool car: no collider
     const dx = player.pos.x - car.pos.x, dz = player.pos.z - car.pos.z;
     const d2 = dx * dx + dz * dz;
     if (d2 < 3.8 && d2 > 1e-6) {
       const d = Math.sqrt(d2);
       player.pos.x = car.pos.x + dx / d * 1.95;
       player.pos.z = car.pos.z + dz / d * 1.95;
-      if (Math.abs(car.speed) > 7) { damage(14); toast('Hit by a car!'); }
+      // Police contact damage is handled (capped, high-stars only) in
+      // updatePolice; traffic hits are capped and rate-limited here.
+      if (car.driver !== 'police' && Math.abs(car.speed) > 7 &&
+          G.elapsed - (player.hitAt || 0) > 1.4) {
+        player.hitAt = G.elapsed; damage(10); toast('Hit by a car!');
+      }
     }
   }
   const actualSpeed = dt > 0 ? Math.hypot(player.pos.x - prevX, player.pos.z - prevZ) / dt : 0;
@@ -2017,6 +2791,20 @@ function updateOnFoot(dt) {
   animateWalk(player, player.walkPhase,
     player.grounded ? (player.speed > 6 ? 1.25 : player.speed > 0.4 ? 0.85 : 0) : 0.35, false);
   posePlayer(dt); // arms/gun/upper-body (aim grip, low-ready, reload, recoil...)
+  if (player.crouching) { player.upper.rotation.x += 0.42; player.legL.rotation.x -= 0.7; player.legR.rotation.x += 0.45; }
+  if (player.kickT > 0) { player.kickT -= dt;
+    player.legR.rotation.x = -Math.sin((0.38 - player.kickT) / 0.38 * Math.PI) * 1.5; }
+  if (player.emoteT > 0) { // emote poses override the arms briefly
+    player.emoteT -= dt;
+    const w = Math.sin(G.elapsed * (player.emote === 'dance' ? 9 : 6));
+    if (player.emote === 'wave') { player.armR.rotation.x = -2.7; player.foreR.rotation.z = w * 0.55; }
+    else if (player.emote === 'dance') { player.armL.rotation.x = -2.4 + w * 0.7;
+      player.armR.rotation.x = -2.4 - w * 0.7; player.upper.rotation.y = w * 0.35; }
+    else if (player.emote === 'taunt') { player.armL.rotation.x = -1.2; player.armR.rotation.x = -1.2;
+      player.foreL.rotation.x = -1.9; player.foreR.rotation.x = -1.9; player.upper.rotation.x += 0.18; }
+    else if (player.emote === 'point') { player.armR.rotation.x = -1.55; player.foreR.rotation.x = -0.05; }
+    if (player.emoteT <= 0) player.emote = null;
+  }
   if (gunKick > 0) gunKick = Math.max(0, gunKick - dt * 5.5);
   player.gun.visible = !!playerGun;
   if (playerGun?.slide) {
@@ -2027,9 +2815,11 @@ function updateOnFoot(dt) {
   const bob = player.grounded && player.speed > 0.4 ? Math.abs(Math.sin(player.walkPhase)) * 0.07 : 0;
   player.group.position.set(player.pos.x, player.pos.y + bob - landDip * 0.1, player.pos.z);
   player.group.rotation.y = player.heading;
+  player.group.scale.set(1.08, player.crouching ? 0.76 : 1.08, 1.08);
 }
 
 // ---------- driving ----------
+const _probe = new THREE.Vector3();
 function driveCarPhysics(car, dt, throttle, steerIn, handbrake) {
   const tireCap = car.tiresPopped ? Math.max(9, 30 - car.tiresPopped * 7) : 999;
   const maxFwd = Math.min(car.topSpeed || 42, tireCap), maxRev = -14;
@@ -2053,8 +2843,23 @@ function driveCarPhysics(car, dt, throttle, steerIn, handbrake) {
   const prevX = car.pos.x, prevZ = car.pos.z;
   car.pos.x += Math.sin(car.heading) * car.speed * dt;
   car.pos.z += Math.cos(car.heading) * car.speed * dt;
-  let crashed = false;
-  if (collide(car.pos, 2.05)) {
+  // Building collision for EVERY car (police included): three probe circles
+  // (nose / centre / tail). The old single centre circle (r=2.05) let the
+  // 2.6u nose and tail visually clip through walls, and a direct-steer cop
+  // would slide along a facade and around corners "through" the building.
+  let crashed = false, hitWall = false;
+  const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+  for (let iter = 0; iter < 2; iter++) {
+    for (const off of [1.55, 0, -1.55]) {
+      _probe.set(car.pos.x + fx * off, 0, car.pos.z + fz * off);
+      const bx = _probe.x, bz = _probe.z;
+      if (collide(_probe, off === 0 ? 1.45 : 1.28)) {
+        hitWall = true;
+        car.pos.x += _probe.x - bx; car.pos.z += _probe.z - bz;
+      }
+    }
+  }
+  if (hitWall) {
     const moved = Math.hypot(car.pos.x - prevX, car.pos.z - prevZ);
     if (moved < Math.abs(car.speed) * dt * 0.45 && Math.abs(car.speed) > 3) crashed = true;
   }
@@ -2078,27 +2883,31 @@ function updateDriving(dt) {
   const crashed = driveCarPhysics(car, dt, driveThrottle, driveSteer, !!keys.Space);
   if (crashed) {
     const impact = Math.abs(prevSpeed);
-    car.speed *= 0.3; car.health -= impact * 1.1;
+    car.speed *= 0.3; car.health -= Math.min(34, impact * 1.1);
     AudioSys.crash(impact > 18);
-    if (impact > 16) damage((impact - 14) * 0.55);
+    if (impact > 16) damage(Math.min(16, (impact - 14) * 0.55)); // capped: one wall != death
     if (car.health <= 35) toast('Car is smoking — visit Vice Bay Customs (gold wrench on map)');
     if (car.health <= 0) { explodeCar(car); }
   }
   // car vs car
   for (const other of cars) {
     if (other === car) continue;
+    if (other.driver === 'police' && !other.active) continue; // hidden pool: no collider
     const d = Math.hypot(car.pos.x - other.pos.x, car.pos.z - other.pos.z);
     if (d < 3.7 && d > 0.001) {
       const push = (3.7 - d) / 2, nx = (car.pos.x - other.pos.x) / d, nz = (car.pos.z - other.pos.z) / d;
       car.pos.x += nx * push; car.pos.z += nz * push;
       if (other.driver !== 'police') { other.pos.x -= nx * push; other.pos.z -= nz * push;
         other.group.position.copy(other.pos); }
-      if (Math.abs(car.speed) > 6) {
+      if (Math.abs(car.speed) > 6 && G.elapsed - (car.bumpAt || 0) > 0.7) {
+        car.bumpAt = G.elapsed;
         AudioSys.crash(Math.abs(car.speed) > 18);
-        car.health -= Math.abs(car.speed) * 0.5; other.health -= Math.abs(car.speed) * 0.6;
+        car.health -= Math.min(18, Math.abs(car.speed) * 0.5);
+        other.health -= Math.min(20, Math.abs(car.speed) * 0.6);
         if (other.driver === 'police') commitCrime(3, 'Rammed police');
         else if (policeNear(60)) commitCrime(1, 'Hit and run');
         car.speed *= 0.5;
+        if (other.health <= 0 && !other.exploded) explodeCar(other);
       }
     }
   }
@@ -2130,6 +2939,7 @@ function obstacleAhead(car, dist) {
 }
 function updateTraffic(dt) {
   for (const car of traffic) {
+    if (car.exploded) continue; // burning wreck until its visible respawn
     car.aiAcc += dt;
     if (car.pos.distanceToSquared(player.pos) > 27225 && car.aiAcc < 0.05) continue; // far: 20Hz
     const cdt = car.aiAcc; car.aiAcc = 0;
@@ -2141,7 +2951,7 @@ function updateTraffic(dt) {
     // turn at intersections: when crossing a perpendicular road centre
     const vertical = Math.abs(Math.cos(car.heading)) > 0.7;
     const along = vertical ? car.pos.z : car.pos.x;
-    const cross = nearestRoad(along);
+    const cross = vertical ? nearestRoadZ(along) : nearestRoadX(along);
     let steerIn = 0;
     if (car.turnCooldown <= 0 && Math.abs(along - cross) < 1.6 && Math.abs(car.speed) > 2) {
       const choice = pick(['straight', 'straight', 'left', 'right']);
@@ -2150,27 +2960,30 @@ function updateTraffic(dt) {
         car.heading += turn;
         // snap into the correct right-hand lane of the new road
         if (Math.abs(Math.cos(car.heading)) > 0.7) { // now vertical
-          car.pos.x = nearestRoad(car.pos.x) + (Math.cos(car.heading) > 0 ? -4 : 4); car.pos.z = cross;
+          car.pos.x = nearestRoadX(car.pos.x) + (Math.cos(car.heading) > 0 ? -4 : 4); car.pos.z = cross;
         } else {
-          car.pos.z = nearestRoad(car.pos.z) + (Math.sin(car.heading) > 0 ? 4 : -4); car.pos.x = cross;
+          car.pos.z = nearestRoadZ(car.pos.z) + (Math.sin(car.heading) > 0 ? 4 : -4); car.pos.x = cross;
         }
         car.turnCooldown = 4;
       } else car.turnCooldown = 2.5;
     }
     // gentle lane keeping toward lane centre
     const laneTarget = vertical
-      ? nearestRoad(car.pos.x) + (Math.cos(car.heading) > 0 ? -4 : 4)
-      : nearestRoad(car.pos.z) + (Math.sin(car.heading) > 0 ? 4 : -4);
+      ? nearestRoadX(car.pos.x) + (Math.cos(car.heading) > 0 ? -4 : 4)
+      : nearestRoadZ(car.pos.z) + (Math.sin(car.heading) > 0 ? 4 : -4);
     const laneErr = vertical ? laneTarget - car.pos.x : laneTarget - car.pos.z;
     steerIn = clamp((vertical ? (Math.cos(car.heading) > 0 ? -laneErr : laneErr)
                               : (Math.sin(car.heading) > 0 ? laneErr : -laneErr)) * 0.22, -0.7, 0.7);
     driveCarPhysics(car, cdt, throttle, steerIn, false);
     car.speed = clamp(car.speed, 0, car.cruise + 2);
-    // wrap at world edge: respawn on a random road
-    if (Math.abs(car.pos.x) > 178 || Math.abs(car.pos.z) > 178) {
-      const p = randomRoadPoint(); car.pos.copy(p); car.speed = car.cruise * 0.6;
+    // wrap at world edge: respawn on a random road, fully visible (audit fix:
+    // group transform + visibility are reset, not just the logical position)
+    if (car.pos.x < BOUND.minX + 8 || car.pos.x > 158 || Math.abs(car.pos.z) > 368) {
+      car.pos.copy(roadPointNear(player.pos, 90, 260));
+      car.heading = pick([0, Math.PI, Math.PI / 2, -Math.PI / 2]);
+      resetCarVisual(car, true); car.speed = car.cruise * 0.6; updateCulling();
     }
-    if (car.health <= 0 && !car.exploded) { car.health = 100; const p = randomRoadPoint(); car.pos.copy(p); }
+    if (car.health <= 0 && !car.exploded) explodeCar(car);
   }
 }
 
@@ -2199,7 +3012,7 @@ function updatePeds(frameDt) {
       if (ped.axis === 'z') vz = ped.dir; else vx = ped.dir;
       if (Math.random() < dt * 0.05) ped.dir *= -1;
       const along = ped.axis === 'z' ? ped.pos.z : ped.pos.x;
-      if (Math.abs(along) > 172) ped.dir = along > 0 ? -1 : 1;
+      if (Math.abs(along) > 362) ped.dir = along > 0 ? -1 : 1;
     }
     ped.pos.x += vx * speed * dt; ped.pos.z += vz * speed * dt;
     collide(ped.pos, 0.5);
@@ -2222,67 +3035,295 @@ function updatePeds(frameDt) {
 }
 
 // ---------- police & wanted ----------
+// Rebalanced (Kevin: "cops insane ram full speed through walls, smack
+// immediately die no escape"). Now: road-following pursuit with corner
+// braking, building collision on the car body, a speed cap near the player
+// (block/pit at low stars; capped ram only at 4-5 stars), fair spawn
+// distance, officers who get OUT and shoot with a long TTK, bust only when
+// stopped next to an officer on foot, and heat that decays when you break
+// line of sight / open a gap.
+function copSpawn(cop) {
+  cop.pos.copy(roadPointNear(player.pos, COP.spawnMin, COP.spawnMax));
+  cop.heading = Math.atan2(player.pos.x - cop.pos.x, player.pos.z - cop.pos.z);
+  resetCarVisual(cop); // visible, undamaged, correct paint/tyres/scale
+  cop.active = true; cop.mode = 'drive'; cop.stuckT = 0; cop.reverseUntil = 0;
+  cop.leaving = false; cop.los = true; cop.losT = 0;
+  const off = cop.officer;
+  off.mode = 'car'; off.down = false; off.health = 100; off.group.visible = false;
+  updateCulling();
+}
+function officerExit(cop) {
+  const off = cop.officer;
+  const side = new THREE.Vector3(Math.cos(cop.heading), 0, -Math.sin(cop.heading));
+  off.pos.copy(cop.pos).addScaledVector(side, 2.5); off.pos.y = 0;
+  collide(off.pos, 0.55);
+  off.heading = Math.atan2(player.pos.x - off.pos.x, player.pos.z - off.pos.z);
+  off.mode = 'foot'; off.burstLeft = 0;
+  off.pauseUntil = G.elapsed + rand(0.8, 1.4); // grace beat before first shots
+  off.nextShotAt = 0; off.strafeT = rand(1.2, 2.4); off.strafeDir = pick([-1, 1]);
+  resetCharacterVisual(off);
+  off.group.position.copy(off.pos); off.group.rotation.y = off.heading;
+  cop.mode = 'foot';
+}
+function officerEnter(cop) {
+  cop.officer.mode = 'car'; cop.officer.group.visible = false; cop.mode = 'drive';
+}
+function officerFire(cop, dist, playerSpeed) {
+  const off = cop.officer;
+  const from = _tmpV.set(off.pos.x + Math.sin(off.heading) * 0.65, 1.48,
+    off.pos.z + Math.cos(off.heading) * 0.65).clone();
+  // Spread + movement make plenty of rounds miss; damage per hit is COP.damage
+  // (17 hits to kill from full health, more with armor / regen / cover).
+  let hitChance = 0.52 - dist * 0.0075;
+  if (player.crouching) hitChance -= 0.13;                        // low profile
+  if (!player.inCar && playerSpeed > 6) hitChance -= 0.16;       // sprinting target
+  else if (!player.inCar && playerSpeed > 2.5) hitChance -= 0.08;
+  if (player.inCar) hitChance -= Math.min(0.3, Math.abs(player.inCar.speed) * 0.012);
+  hitChance = clamp(hitChance, 0.1, 0.55);
+  const hit = Math.random() < hitChance;
+  const aimY = player.inCar ? 0.95 : 1.3;
+  const to = new THREE.Vector3(
+    player.pos.x + (hit ? rand(-0.25, 0.25) : rand(-1.9, 1.9)), aimY + rand(-0.2, 0.35),
+    player.pos.z + (hit ? rand(-0.25, 0.25) : rand(-1.9, 1.9)));
+  spawnTracer(from, to);
+  spawnParticles(from, 2, 0xffc53d, 1.4, 0.16, 0.09, 0, 0.4);
+  if (dist < 55) AudioSys.shot('pistol');
+  if (hit && !G.inside) {
+    const footCount = police.filter(c2 => c2.active && c2.officer.mode === 'foot').length;
+    damage(footCount >= 3 ? COP.damage - 1 : COP.damage, 'police');
+    if (!G.copWarned) { G.copWarned = true;
+      toast('Officers firing — break line of sight or grab armor (blue blips)', 2600); }
+  }
+}
+function updateOfficer(cop, dt) {
+  const off = cop.officer;
+  if (off.down) {
+    off.respawnAt -= dt;
+    if (off.respawnAt <= 0) { // officer + car recycle, fully reset
+      cop.active = false; cop.group.visible = false; off.group.visible = false;
+      off.down = false; off.health = 100; off.mode = 'car'; cop.mode = 'drive';
+      resetCarVisual(cop); cop.group.visible = false; // pool-hidden until next spawn
+    }
+    return;
+  }
+  const playerSpeed = player.inCar ? Math.abs(player.inCar.speed) : player.speed;
+  const dist = off.pos.distanceTo(player.pos);
+  // line of sight, throttled (cover actually works)
+  off.losT = (off.losT || 0) - dt;
+  if (off.losT <= 0) { off.losT = 0.22;
+    off.los = !lineBlocked(off.pos.x, off.pos.z, player.pos.x, player.pos.z); }
+  if (off.los && dist < 95) G.lastSeenAt = G.elapsed;
+
+  let mx = 0, mz = 0, moveSpeed = 0;
+  if (off.mode === 'return') {
+    const dx = cop.pos.x - off.pos.x, dz = cop.pos.z - off.pos.z, d = Math.hypot(dx, dz);
+    if (d < 2.1) { officerEnter(cop); return; }
+    mx = dx / d; mz = dz / d; moveSpeed = 5.8;
+    off.heading = Math.atan2(mx, mz);
+  } else {
+    off.heading = Math.atan2(player.pos.x - off.pos.x, player.pos.z - off.pos.z);
+    const toPlayerX = (player.pos.x - off.pos.x) / (dist || 1);
+    const toPlayerZ = (player.pos.z - off.pos.z) / (dist || 1);
+    const bustApproach = player.inCar && playerSpeed < 2.5;
+    if (bustApproach) { // walk to the driver's door to make the arrest
+      if (dist > 3.4) { mx = toPlayerX; mz = toPlayerZ; moveSpeed = 4.8; }
+    } else if (!off.los && dist > 9) { // no shot: close in / flank to regain LOS
+      mx = toPlayerX; mz = toPlayerZ; moveSpeed = 5.4;
+    } else if (dist > 19) { mx = toPlayerX; mz = toPlayerZ; moveSpeed = 5.2; }
+    else if (dist < 10.5) { mx = -toPlayerX; mz = -toPlayerZ; moveSpeed = 3.6; } // keep standoff
+    else { // in range: strafe between cover points, flip direction periodically
+      off.strafeT -= dt;
+      if (off.strafeT <= 0) { off.strafeT = rand(1.3, 2.6); off.strafeDir *= -1; }
+      mx = -toPlayerZ * off.strafeDir; mz = toPlayerX * off.strafeDir; moveSpeed = 2.7;
+    }
+    // shooting: bursts with real pauses, only with LOS and in range
+    if (G.wanted > 0 && !G.dead && !G.inside && off.los && dist < COP.range &&
+        !(player.inCar && playerSpeed > 9)) {
+      if (G.elapsed >= off.pauseUntil) {
+        if (off.burstLeft <= 0) off.burstLeft = COP.burst;
+        if (G.elapsed >= off.nextShotAt) {
+          officerFire(cop, dist, playerSpeed);
+          off.burstLeft--; off.nextShotAt = G.elapsed + COP.burstGap;
+          if (off.burstLeft <= 0) off.pauseUntil = G.elapsed + rand(COP.pauseMin, COP.pauseMax);
+        }
+      }
+    }
+  }
+  if (moveSpeed > 0) {
+    off.pos.x += mx * moveSpeed * dt; off.pos.z += mz * moveSpeed * dt;
+    collide(off.pos, 0.55);
+    off.walkPhase += dt * moveSpeed * 1.6;
+    animateWalk(off, off.walkPhase, 0.95, false);
+  } else animateWalk(off, off.walkPhase, 0, false);
+  // aim pose: two-handed pistol grip toward the player
+  const k = damp(12, dt);
+  off.armR.rotation.x += (-1.42 - off.armR.rotation.x) * k;
+  off.foreR.rotation.x += (-0.28 - off.foreR.rotation.x) * k;
+  off.armL.rotation.x += (-1.3 - off.armL.rotation.x) * k;
+  off.foreL.rotation.x += (-0.55 - off.foreL.rotation.x) * k;
+  off.gun.visible = true;
+  off.group.position.set(off.pos.x, Math.abs(Math.sin(off.walkPhase)) * 0.04, off.pos.z);
+  off.group.rotation.y = off.heading;
+}
 function updatePolice(dt) {
   const wantCount = G.dead ? 0 : Math.min(4, G.wanted);
+  const playerSpeed = player.inCar ? Math.abs(player.inCar.speed) : player.speed;
+  let nearest = 1e9, anyLOS = false;
   police.forEach((cop, i) => {
     if (cop === player.inCar) { cop.active = false; return; } // stolen police car stays yours
-    if (i < wantCount && !cop.active) {
-      const a = rand(0, Math.PI * 2), dist = rand(75, 105);
-      cop.pos.set(clamp(player.pos.x + Math.sin(a) * dist, -170, 170), 0,
-                  clamp(player.pos.z + Math.cos(a) * dist, -170, 170));
-      cop.heading = Math.atan2(player.pos.x - cop.pos.x, player.pos.z - cop.pos.z);
-      cop.speed = 0; cop.health = 100; cop.active = true; cop.group.visible = true;
-    }
-    if (i >= wantCount && cop.active && cop.pos.distanceTo(player.pos) > 130) {
-      cop.active = false; cop.group.visible = false; cop.speed = 0;
-    }
+    if (i < wantCount && !cop.active && !cop.officer.down && !cop.exploded) copSpawn(cop);
     if (!cop.active) return;
-    // chase: steer toward predicted player position
-    const pv = player.inCar ? player.inCar.speed : player.speed;
-    const ph = player.inCar ? player.inCar.heading : player.heading;
-    const tx = player.pos.x + Math.sin(ph) * pv * 0.55, tz = player.pos.z + Math.cos(ph) * pv * 0.55;
-    const desired = Math.atan2(tx - cop.pos.x, tz - cop.pos.z);
-    const diff = angDiff(desired, cop.heading);
-    const steerIn = clamp(diff * 1.6, -1, 1);
     const dist = cop.pos.distanceTo(player.pos);
-    const topSpeed = 30 + G.wanted * 2.6;
-    let throttle = 1;
-    if (dist < 7 && Math.abs(pv) < 3) throttle = cop.speed > 2 ? -1 : 0; // pull up to bust
-    else if (Math.abs(diff) > 2.2 && cop.speed > 6) throttle = -0.6;    // turn around
-    driveCarPhysics(cop, dt, throttle, steerIn, false);
-    cop.speed = clamp(cop.speed, -12, topSpeed);
-    // ram damage
-    if (dist < 3.2 && Math.abs(cop.speed) > 10 && !player.inCar && G.elapsed - (cop.hitAt || 0) > 1.2) {
-      cop.hitAt = G.elapsed; damage(16); toast('Run over by police!'); cop.speed *= 0.5;
+    const offDist = cop.officer.mode === 'foot' ? cop.officer.pos.distanceTo(player.pos) : dist;
+    nearest = Math.min(nearest, offDist);
+    if (i >= wantCount && dist > 150 && cop.officer.mode === 'car') {
+      cop.active = false; cop.group.visible = false; cop.speed = 0; return;
     }
-    if (dist < 3.8 && Math.abs(cop.speed) > 11 && player.inCar) {
-      player.inCar.health -= 6; cop.speed *= 0.55; AudioSys.crash(true);
-      if (player.inCar.health <= 0) explodeCar(player.inCar);
-    }
-    // lightbar flash
     const flash = Math.sin(G.elapsed * 11 + i * 2) > 0;
     cop.lightbar[0].emissiveIntensity = flash ? 3.2 : 0.25;
     cop.lightbar[1].emissiveIntensity = flash ? 0.25 : 3.2;
-    if (cop.health <= 0) { cop.health = 100; cop.active = false; cop.group.visible = false;
-      commitCrime(4, 'Destroyed a police car'); toast('Police car destroyed!'); }
+    if (cop.health <= 0 && !cop.exploded) { explodeCar(cop); return; }
+    if (cop.exploded) return;
+    // LOS from the car (throttled), for heat/escape logic
+    cop.losT -= dt;
+    if (cop.losT <= 0) { cop.losT = 0.25;
+      cop.los = !lineBlocked(cop.pos.x, cop.pos.z, player.pos.x, player.pos.z); }
+    if ((cop.los && dist < 100) || (cop.officer.mode === 'foot' && cop.officer.los)) {
+      anyLOS = true; G.lastSeenAt = G.elapsed;
+    }
+    if (cop.officer.down) { // car sits with lights on while the officer is down
+      driveCarPhysics(cop, dt, cop.speed > 0.5 ? -1 : 0, 0, false);
+      updateOfficer(cop, dt); return;
+    }
+    const footWanted = !player.inCar || playerSpeed < 2.5;
+    if (cop.mode === 'drive' && footWanted && G.wanted > 0 &&
+        dist < COP.stopDist + 8 && Math.abs(cop.speed) < 3.5) officerExit(cop);
+    if (cop.mode === 'foot') {
+      driveCarPhysics(cop, dt, cop.speed > 0.5 ? -1 : 0, 0, false); // parked, lights flashing
+      if (cop.officer.mode === 'foot' && (!footWanted || G.wanted === 0 ||
+          cop.officer.pos.distanceTo(player.pos) > 42 ||
+          (playerSpeed > 6.5 && cop.officer.pos.distanceTo(player.pos) > 27)))
+        cop.officer.mode = 'return'; // player broke away: back to the car, resume pursuit
+      updateOfficer(cop, dt);
+      return;
+    }
+    if (cop.leaving) { // wanted cleared: drive off and despawn out of sight
+      const away = Math.atan2(cop.pos.x - player.pos.x, cop.pos.z - player.pos.z);
+      driveCarPhysics(cop, dt, 0.7, clamp(angDiff(away, cop.heading) * 1.4, -1, 1), false);
+      if (dist > 120) { cop.active = false; cop.group.visible = false; cop.leaving = false; }
+      return;
+    }
+    // ---- road-following pursuit ----
+    const pv = player.inCar ? player.inCar.speed : 0;
+    const ph = player.inCar ? player.inCar.heading : player.heading;
+    let tx = player.pos.x + Math.sin(ph) * pv * 0.45;
+    let tz = player.pos.z + Math.cos(ph) * pv * 0.45;
+    if (player.inCar && G.wanted < COP.ramStars && dist < 24) {
+      // low stars: pull alongside / pit position, do not spear the player
+      const side = (i % 2 ? 1 : -1);
+      tx += Math.cos(ph) * side * 3.4 - Math.sin(ph) * 1.2;
+      tz += -Math.sin(ph) * side * 3.4 - Math.cos(ph) * 1.2;
+    }
+    let wx = tx, wz = tz;
+    const sameCorridor = Math.abs(cop.pos.x - nearestRoadX(tx)) < 11 ||
+                         Math.abs(cop.pos.z - nearestRoadZ(tz)) < 11;
+    if (dist > 34 && !(sameCorridor && cop.los)) {
+      // route via the intersection that minimises cop->corner->player
+      const candA = [nearestRoadX(tx), nearestRoadZ(cop.pos.z)];
+      const candB = [nearestRoadX(cop.pos.x), nearestRoadZ(tz)];
+      const cost = ([cx2, cz2]) => Math.hypot(cx2 - cop.pos.x, cz2 - cop.pos.z) +
+                                   Math.hypot(tx - cx2, tz - cz2);
+      const best = cost(candA) < cost(candB) ? candA : candB;
+      if (Math.hypot(best[0] - cop.pos.x, best[1] - cop.pos.z) > 9) { wx = best[0]; wz = best[1]; }
+    }
+    const desired = Math.atan2(wx - cop.pos.x, wz - cop.pos.z);
+    const diff = angDiff(desired, cop.heading);
+    let steerIn = clamp(diff * 1.55, -1, 1);
+    const topSpeed = 25 + G.wanted * 1.7; // sedan does 42: escape is always possible
+    let desiredSpeed = topSpeed;
+    const ad = Math.abs(diff);
+    if (ad > 1.1) desiredSpeed = Math.min(desiredSpeed, 7);       // corner braking
+    else if (ad > 0.55) desiredSpeed = Math.min(desiredSpeed, 12);
+    else if (ad > 0.3) desiredSpeed = Math.min(desiredSpeed, 18);
+    if (footWanted) // stop at standoff distance and let the officer out
+      desiredSpeed = Math.min(desiredSpeed, clamp((dist - COP.stopDist) * 0.8, 0, topSpeed));
+    else if (dist < 17) // closing cap: match speed + a little, no full-speed ram
+      desiredSpeed = Math.min(desiredSpeed,
+        playerSpeed + (G.wanted >= COP.ramStars ? 7 : 3.5) + clamp(dist - 7, 0, 10) * 0.5);
+    // obstacle probe: brake and steer around buildings/props instead of clipping
+    const probeD = 5 + Math.abs(cop.speed) * 0.55;
+    const px = cop.pos.x + Math.sin(cop.heading) * probeD;
+    const pz = cop.pos.z + Math.cos(cop.heading) * probeD;
+    if (lineBlocked(cop.pos.x, cop.pos.z, px, pz)) {
+      desiredSpeed = Math.min(desiredSpeed, 7);
+      const lx = cop.pos.x + Math.sin(cop.heading + 0.7) * probeD;
+      const lz = cop.pos.z + Math.cos(cop.heading + 0.7) * probeD;
+      steerIn = clamp(steerIn + (lineBlocked(cop.pos.x, cop.pos.z, lx, lz) ? -0.8 : 0.8), -1, 1);
+    }
+    let throttle;
+    if (G.elapsed < cop.reverseUntil) { throttle = -1; steerIn = -steerIn; }
+    else throttle = cop.speed < desiredSpeed - 1 ? 1 : cop.speed > desiredSpeed + 1.6 ? -1 : 0;
+    const prevX = cop.pos.x, prevZ = cop.pos.z;
+    driveCarPhysics(cop, dt, throttle, steerIn, false);
+    cop.speed = clamp(cop.speed, -10, topSpeed);
+    // stuck against a wall/corner: reverse out instead of grinding through it
+    if (throttle > 0 && Math.hypot(cop.pos.x - prevX, cop.pos.z - prevZ) < dt * 0.7 && dist > 12) {
+      cop.stuckT += dt;
+      if (cop.stuckT > 1.4) { cop.stuckT = 0; cop.reverseUntil = G.elapsed + 0.95; }
+    } else cop.stuckT = Math.max(0, cop.stuckT - dt * 2);
+    // ---- contact: capped, cooled-down, high-stars only for real damage ----
+    if (dist < 3.9 && G.elapsed - cop.ramAt > COP.ramCooldown) {
+      if (player.inCar && Math.abs(cop.speed) > 9) {
+        cop.ramAt = G.elapsed;
+        if (G.wanted >= COP.ramStars) {
+          player.inCar.health -= COP.ramCarDamage; AudioSys.crash(true);
+          toast('Police ram!', 1100);
+          if (player.inCar.health <= 0) explodeCar(player.inCar);
+        } else { player.inCar.health -= 1; AudioSys.crash(false); } // gentle bump / pit nudge
+        cop.speed *= 0.55;
+      } else if (!player.inCar && cop.speed > 11 && G.wanted >= COP.ramStars) {
+        cop.ramAt = G.elapsed;
+        damage(COP.ramDamage, 'police ram'); toast('Clipped by police!', 1300);
+        cop.speed *= 0.4;
+      }
+    }
+    if (!player.inCar && G.wanted < COP.ramStars && dist < 9)
+      cop.speed = Math.min(cop.speed, 2.5); // never run the player over at low stars
   });
-  // bust meter
-  const playerSpeed = player.inCar ? Math.abs(player.inCar.speed) : player.speed;
-  const copClose = police.some(p => p.active && p.pos.distanceTo(player.pos) < 9.5);
-  if (G.wanted > 0 && copClose && playerSpeed < 3.2 && !G.dead && !G.inside) {
-    G.bust += dt / 3.2;
+  // ---- bust: only stopped, on foot, next to an officer (not a moving car) ----
+  const officerClose = police.some(c2 => c2.active && c2.officer.mode === 'foot' &&
+    c2.officer.pos.distanceTo(player.pos) < 4.6);
+  if (G.wanted > 0 && officerClose && playerSpeed < 1.6 && !G.dead && !G.inside) {
+    G.bust += dt / 2.8;
     if (G.bust >= 1) { G.bust = 0; die('BUSTED'); }
-  } else G.bust = Math.max(0, G.bust - dt * 0.5);
+  } else G.bust = Math.max(0, G.bust - dt * 0.6);
   els.bustWrap.style.display = G.bust > 0.02 ? 'block' : 'none';
   els.bustFill.style.width = (G.bust * 100) + '%';
-  // wanted decays if you lay low far from police
-  if (G.wanted > 0 && !policeNear(85) && G.elapsed - G.lastCrimeAt > 26) {
-    G.wanted--; G.lastCrimeAt = G.elapsed - 8; refreshHUD();
-    toast(G.wanted ? `Heat cooling… ${'★'.repeat(G.wanted)}` : 'You lost the cops', 1700);
-    if (!G.wanted) AudioSys.ding();
+  // ---- heat decay: break LOS or open a gap and stars fall off ----
+  if (G.wanted > 0) {
+    const escaped = nearest > COP.escapeRadius || (!anyLOS && nearest > 42);
+    if (escaped && G.elapsed - G.lastCrimeAt > 9) {
+      G.escapeT += dt;
+      const need = G.wanted <= 2 ? 9 : 13;
+      if (G.escapeT >= need) {
+        G.escapeT = 0; G.wanted--; G.lastCrimeAt = G.elapsed - 4;
+        toast(G.wanted ? `Heat cooling… ${'★'.repeat(G.wanted)}` : 'You lost the cops', 1700);
+        if (!G.wanted) {
+          AudioSys.ding(); G.copWarned = false;
+          for (const c2 of police) if (c2.active) {
+            if (c2.officer.mode === 'foot') c2.officer.mode = 'return';
+            c2.leaving = true;
+          }
+        }
+        refreshHUD(true);
+      }
+    } else G.escapeT = Math.max(0, G.escapeT - dt * 0.7);
+  } else G.copWarned = false;
+  // ---- health regen after a few seconds without taking damage ----
+  if (!G.dead && G.health < 100 && G.elapsed - G.lastDamageAt > 7) {
+    G.health = Math.min(100, G.health + dt * (G.wanted ? 3.2 : 6));
+    refreshHUD();
   }
-  // health regen slowly when safe
-  if (!G.dead && G.health < 100 && G.wanted === 0) { G.health = Math.min(100, G.health + dt * 1.6); refreshHUD(); }
 }
 
 // ---------- interact: houses / dealership / robbery / garage ----------
@@ -2350,6 +3391,7 @@ function fadeTeleport(pos, heading, camYawVal) {
     player.pos.set(pos.x, 0, pos.z); player.velX = player.velZ = 0; player.vy = 0; player.grounded = true;
     player.heading = heading; setCamYaw(camYawVal, 0.3);
     player.group.position.copy(player.pos);
+    resetCharacterVisual(player); updateCulling(); drawMinimap();
     if (els.fade) els.fade.style.opacity = 0;
   }, 180);
 }
@@ -2457,10 +3499,10 @@ function interact() {
   if (spot.type === 'house') {
     const h = spot.ref;
     if (G.houses.includes(h.idx)) {
-      G.home = h.idx; G.health = 100; refreshHUD(); persist();
+      G.home = h.idx; G.health = 100; G.armor = 100; refreshHUD(); persist();
       toast(`🏠 ${h.name} — home sweet home (healed, respawn set)`, 2600); AudioSys.ding();
     } else if (G.money >= h.price) {
-      G.money -= h.price; G.houses.push(h.idx); G.home = h.idx; G.health = 100;
+      G.money -= h.price; G.houses.push(h.idx); G.home = h.idx; G.health = 100; G.armor = 100;
       h.marker.visible = false; refreshHUD(); persist();
       toast(`🏠 You bought ${h.name}! Respawn + heal here`, 3200); AudioSys.ding();
     } else toast(`${h.name} costs $${h.price.toLocaleString()} — you have $${Math.round(G.money).toLocaleString()}`);
@@ -2485,10 +3527,13 @@ els.phone.querySelectorAll('button').forEach(b => b.addEventListener('click', ()
 }));
 function startMission(type) {
   cancelMission(true);
-  const target = randomRoadPoint();
-  if (type === 'taxi') G.mission = { type, stage: 0, target, time: 150, label: 'Pick up the fare' };
-  else if (type === 'delivery') G.mission = { type, stage: 0, target, time: 150, label: 'Pick up the package' };
-  else G.mission = { type: 'race', stage: 0, target, time: 150, checkpoints: 5, label: 'Checkpoint 1/5' };
+  // Jobs spread over the whole 760u map; time/reward scale with real distance.
+  const target = randomRoadPoint({ pos: player.pos, d: 70 });
+  const dist = player.pos.distanceTo(target);
+  const time = Math.round(70 + dist * 0.62);
+  if (type === 'taxi') G.mission = { type, stage: 0, target, time, label: 'Pick up the fare' };
+  else if (type === 'delivery') G.mission = { type, stage: 0, target, time, label: 'Pick up the package' };
+  else G.mission = { type: 'race', stage: 0, target, time: time + 60, checkpoints: 6, label: 'Checkpoint 1/6' };
   missionMarker.position.set(target.x, 0, target.z); missionMarker.visible = true;
   toast(type === 'taxi' ? '🚕 Taxi fare — follow the gold marker'
     : type === 'delivery' ? '📦 Delivery — follow the gold marker' : '🏁 Race — hit every checkpoint');
@@ -2513,16 +3558,17 @@ function checkMissionProgress(dt) {
   if (dist > 5.2) return;
   if (m.type === 'race') {
     AudioSys.ding();
-    if (m.stage + 1 >= m.checkpoints) { completeMission(420, '🏁 Race won'); return; }
-    m.stage++; m.target = randomRoadPoint(); m.time += 32;
+    if (m.stage + 1 >= m.checkpoints) { completeMission(650, '🏁 Race won'); return; }
+    m.stage++; m.target = randomRoadPoint({ pos: player.pos, d: 90 });
+    m.time += 45 + player.pos.distanceTo(m.target) * 0.4;
     m.label = `Checkpoint ${m.stage + 1}/${m.checkpoints}`;
     missionMarker.position.set(m.target.x, 0, m.target.z);
     toast(m.label, 1200);
   } else if (m.stage === 0) {
     m.stage = 1;
-    m.dest = randomRoadPoint();
-    m.reward = Math.round(120 + m.target.distanceTo(m.dest) * 1.15);
-    m.target = m.dest; m.time = Math.max(m.time, 55 + dist);
+    m.dest = randomRoadPoint({ pos: player.pos, d: 90 });
+    m.reward = Math.round(140 + m.target.distanceTo(m.dest) * 1.35);
+    m.target = m.dest; m.time = Math.max(m.time, 60 + player.pos.distanceTo(m.dest) * 0.62);
     m.label = m.type === 'taxi' ? 'Drop off the fare' : 'Deliver the package';
     missionMarker.position.set(m.target.x, 0, m.target.z);
     toast(m.type === 'taxi' ? 'Fare aboard — drive!' : 'Package loaded — drive!', 1600);
@@ -2655,12 +3701,28 @@ function explodeCar(car) {
   const d = car.pos.distanceTo(player.pos);
   if (d < 9) damage(Math.round((9 - d) * 4.5));
   if (player.inCar === car) exitCar();
-  if (car.driver === 'traffic') { const i = traffic.indexOf(car); if (i >= 0) traffic.splice(i, 1);
-    setTimeout(() => { scene.remove(car.group); const ci = cars.indexOf(car); if (ci >= 0) cars.splice(ci, 1);
-      if (traffic.length < 11) spawnTraffic(); }, 9000); }
-  if (car.driver === 'police') { commitCrime(5, 'Blew up a police car');
-    setTimeout(() => { car.exploded = false; car.health = 100; car.active = false; car.group.visible = false;
-      car.paint.color.set(0x161a20); car.paint.clearcoat = 1; }, 9000); }
+  // Respawn audit: the wreck stays VISIBLE while it burns, then the same car
+  // respawns fully reset (visible, paint/tyres/scale restored) away from the
+  // player. Police return to the hidden pool (excluded from all collision).
+  car.group.visible = true;
+  if (car.driver === 'police') {
+    commitCrime(5, 'Blew up a police car');
+    if (car.officer && car.officer.mode !== 'car') {
+      car.officer.down = true; car.officer.respawnAt = 9;
+      car.officer.group.rotation.x = -Math.PI / 2; car.officer.group.position.y = 0.35;
+    }
+    setTimeout(() => { resetCarVisual(car); car.active = false; car.group.visible = false;
+      car.mode = 'drive'; updateCulling(); }, 9000);
+  } else {
+    const wasTraffic = car.driver === 'traffic';
+    setTimeout(() => {
+      car.pos.copy(roadPointNear(player.pos, 85, 300));
+      car.heading = pick([0, Math.PI, Math.PI / 2, -Math.PI / 2]);
+      resetCarVisual(car);
+      if (wasTraffic && !traffic.includes(car)) traffic.push(car);
+      updateCulling();
+    }, 11000);
+  }
 }
 function damageCar(car, amount, hitObj) {
   if (car.exploded) return;
@@ -2696,8 +3758,16 @@ function shoot() {
       commitCrime(2, 'Assault'); toast(w.id === 'bat' ? '🏏 Knocked out!' : '👊 Knocked out!');
       showHitmarker(true);
     }
-    for (const car of cars) if (car.pos.distanceTo(player.pos) < w.range + 1.4) {
-      damageCar(car, w.damage, null); showHitmarker(car.exploded);
+    for (const car of cars) {
+      if (car.driver === 'police' && !car.active) continue;
+      const off = car.officer;
+      if (off && off.mode === 'foot' && !off.down && off.pos.distanceTo(player.pos) < w.range + 0.6) {
+        off.health -= w.damage; commitCrime(3, 'Assaulted an officer'); showHitmarker(off.health <= 0);
+        if (off.health <= 0) { off.down = true; off.respawnAt = 11;
+          off.group.rotation.x = -Math.PI / 2; off.group.position.y = 0.35; toast('Officer down!', 1500); }
+      } else if (car.pos.distanceTo(player.pos) < w.range + 1.4) {
+        damageCar(car, w.damage, null); showHitmarker(car.exploded);
+      }
     }
     return;
   }
@@ -2727,8 +3797,15 @@ function shoot() {
   for (const ped of peds) if (!ped.down && ped.pos.distanceToSquared(player.pos) < range2) {
     _targets.push({ obj: ped.group, kind: 'ped', ref: ped }); _targetObjs.push(ped.group);
   }
-  for (const car of cars) if (!car.exploded && car.pos.distanceToSquared(player.pos) < range2) {
-    _targets.push({ obj: car.group, kind: 'car', ref: car }); _targetObjs.push(car.group);
+  for (const car of cars) {
+    if (car.driver === 'police' && !car.active) continue; // hidden pool car: not shootable
+    if (!car.exploded && car.pos.distanceToSquared(player.pos) < range2) {
+      _targets.push({ obj: car.group, kind: 'car', ref: car }); _targetObjs.push(car.group);
+    }
+    const off = car.officer;
+    if (off && off.mode === 'foot' && !off.down && off.pos.distanceToSquared(player.pos) < range2) {
+      _targets.push({ obj: off.group, kind: 'officer', ref: car }); _targetObjs.push(off.group);
+    }
   }
   // hitscan along the camera-centre ray = exactly where the crosshair points.
   // Hip fire is much less accurate; aiming + pacing shots keeps it tight.
@@ -2740,12 +3817,21 @@ function shoot() {
   if (hits.length) {
     let node = hits[0].object, found = null;
     while (node && !found) { found = _targets.find(t => t.obj === node); node = node.parent; }
-    spawnParticles(hits[0].point, 7, found?.kind === 'ped' ? 0xc2183a : 0xffc53d, 3.4, 0.45, 0.09, -6, 2.5);
+    spawnParticles(hits[0].point, 7, (found?.kind === 'ped' || found?.kind === 'officer') ? 0xc2183a : 0xffc53d, 3.4, 0.45, 0.09, -6, 2.5);
     if (found?.kind === 'ped') {
       const ped = found.ref;
       ped.down = 1; ped.respawnAt = 16;
       ped.group.rotation.x = -Math.PI / 2; ped.group.position.y = 0.35;
       commitCrime(3, 'Shooting'); showHitmarker(true);
+    } else if (found?.kind === 'officer') {
+      const cop = found.ref, off = cop.officer;
+      off.health -= w.damage;
+      commitCrime(4, 'Shot an officer'); showHitmarker(off.health <= 0);
+      if (off.health <= 0) {
+        off.down = true; off.respawnAt = 11;
+        off.group.rotation.x = -Math.PI / 2; off.group.position.y = 0.35;
+        toast('Officer down!', 1500);
+      }
     } else if (found?.kind === 'car') {
       damageCar(found.ref, w.damage, hits[0].object);
       showHitmarker(found.ref.exploded);
@@ -2798,8 +3884,9 @@ function chatLine(text) {
 }
 function openChat() {
   if (!net.ws) { toast('Multiplayer: add ?server=ws://HOST:8080 to the URL (see README)', 2600); return; }
+  chatInputEl.style.display = 'block'; // set before exiting lock (auto-pause guard)
   exitPointerLock();
-  chatInputEl.style.display = 'block'; chatInputEl.focus(); clearKeys();
+  chatInputEl.focus(); clearKeys();
 }
 chatInputEl.addEventListener('keydown', e => {
   e.stopPropagation();
@@ -2896,12 +3983,32 @@ connectNet();
 const _camDesired = new THREE.Vector3(), _camLook = new THREE.Vector3(-30, 1.7, 38);
 const _lookTarget = new THREE.Vector3();
 function insideCollider(x, z, pad) {
-  for (const c of colliders)
+  for (const c of colliderBucket(x, z))
     if (x > c.minX - pad && x < c.maxX + pad && z > c.minZ - pad && z < c.maxZ + pad) return true;
   return false;
 }
 function updateCamera(dt) {
   camYaw += angDiff(camYawT, camYaw) * damp(24, dt);
+  if (G.firstPerson && G.started) {
+    camPitch += (camPitchT - camPitch) * damp(24, dt);
+    const base = player.inCar ? player.inCar.pos : player.pos;
+    const eyeY = player.inCar ? 1.35 : (player.crouching ? 1.15 : 1.72);
+    const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+    camera.position.set(base.x + fx * 0.32, base.y + eyeY, base.z + fz * 0.32);
+    _camLook.set(camera.position.x + fx * Math.cos(camPitch),
+      camera.position.y - Math.sin(camPitch), camera.position.z + fz * Math.cos(camPitch));
+    camera.lookAt(_camLook);
+    const fovT = aiming ? 52 : 66;
+    if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov += (fovT - camera.fov) * damp(8, dt);
+      camera.updateProjectionMatrix(); }
+    if (player.inCar) {
+      const car = player.inCar, cfx = Math.sin(car.heading), cfz = Math.cos(car.heading);
+      headlight.position.set(car.pos.x + cfx * 2.6, 0.95, car.pos.z + cfz * 2.6);
+      headlight.target.position.set(car.pos.x + cfx * 32, 0.1, car.pos.z + cfz * 32);
+      headlight.intensity = isNight() ? 320 : 70;
+    }
+    return;
+  }
   camPitch += (camPitchT - camPitch) * damp(24, dt);
   const inCar = !!player.inCar;
   const base = inCar ? player.inCar.pos : player.pos;
@@ -2981,51 +4088,139 @@ function updateSky(colorsToo = true) {
   if (colorsToo) sun.color.setHSL(0.1, 0.55, clamp(0.62 + elev * 0.3, 0.55, 0.92));
 }
 
-// ---------- minimap ----------
+// ---------- minimap + big map (pause) ----------
+// Original GTA-style cartography: circular minimap with district tints,
+// road grid, ring highway, blips, GPS route to the waypoint; P/N/Esc/Tab-tap
+// opens the full map with click-to-set waypoint.
 const mm = $('minimap').getContext('2d');
-function drawMinimap() {
-  const S = 356, scale = S / (WORLD * 0.62), px = player.pos.x, pz = player.pos.z;
-  const toMap = (x, z) => [S / 2 + (x - px) * scale, S / 2 + (z - pz) * scale];
-  mm.fillStyle = '#2c5f46'; mm.fillRect(0, 0, S, S);
-  let [sx] = toMap(154, 0); mm.fillStyle = '#f2ddae'; mm.fillRect(sx, 0, S, S);
-  [sx] = toMap(232, 0); mm.fillStyle = '#1598c2'; mm.fillRect(sx, 0, S, S);
-  mm.fillStyle = '#3a3f46';
-  for (const c of roadCentres) {
-    const [x] = toMap(c - ROAD_W / 2, 0); mm.fillRect(x, 0, ROAD_W * scale, S);
-    const [, y] = toMap(0, c - ROAD_W / 2); mm.fillRect(0, y, S, ROAD_W * scale);
+const bigMapEl = $('bigmap');
+const bm = bigMapEl ? bigMapEl.getContext('2d') : null;
+function gpsRoute() {
+  if (!G.waypoint) return null;
+  const px = player.pos.x, pz = player.pos.z, wx = G.waypoint.x, wz = G.waypoint.z;
+  // L-shaped road route via the nearest intersections (simple, readable)
+  const a = [nearestRoadX(px), pz], b = [nearestRoadX(px), nearestRoadZ(wz)];
+  const c = [nearestRoadX(wx), nearestRoadZ(wz)];
+  return [[px, pz], a, b, c, [wx, wz]];
+}
+function drawMapBase(g, S, toMap, scale) {
+  g.fillStyle = '#2c5f46'; g.fillRect(0, 0, S, S);
+  const rect = (x1, z1, x2, z2, fill) => {
+    const [ax, ay] = toMap(x1, z1), [bx, by] = toMap(x2, z2);
+    g.fillStyle = fill; g.fillRect(ax, ay, bx - ax, by - ay);
+  };
+  rect(BOUND.minX, 180, 154, BOUND.maxZ, '#6e6a5e');       // industrial south
+  rect(BOUND.minX, BOUND.minZ, 154, -180, '#35663e');      // park north
+  rect(BOUND.minX, -180, -195, 180, '#4a7a52');            // suburbs west
+  rect(154, BOUND.minZ, 234, BOUND.maxZ, '#f2ddae');       // beach
+  rect(234, BOUND.minZ, 700, BOUND.maxZ, '#1598c2');       // sea
+  g.fillStyle = '#3a3f46';
+  for (const c of roadX) { const [x] = toMap(c - ROAD_W / 2, 0); g.fillRect(x, 0, ROAD_W * scale, S); }
+  for (const c of roadZ) {
+    const [x1, y] = toMap(BOUND.minX, c - ROAD_W / 2), [x2] = toMap(160, c);
+    g.fillRect(x1, y, x2 - x1, ROAD_W * scale);
   }
-  const dot = (x, z, r, fill) => { const [mx, my] = toMap(x, z);
-    if (mx > -10 && mx < S + 10 && my > -10 && my < S + 10) {
-      mm.fillStyle = fill; mm.beginPath(); mm.arc(mx, my, r, 0, 7); mm.fill(); } };
-  for (const car of cars) if (car.driver !== 'police') dot(car.pos.x, car.pos.z, 4.5, '#ffd23f');
-  for (const cop of police) if (cop.active && Math.sin(G.elapsed * 6) > -0.3) dot(cop.pos.x, cop.pos.z, 6.5, '#3fa9ff');
-  dot(GARAGE.x, GARAGE.z + 16, 8, '#3fd0c9'); // garage wrench blip
-  const icon = (x, z, txt, bg) => { let [mx, my] = toMap(x, z);
-    mx = clamp(mx, 18, S - 18); my = clamp(my, 18, S - 18);
-    mm.fillStyle = bg; mm.strokeStyle = '#000'; mm.lineWidth = 2;
-    mm.beginPath(); mm.arc(mx, my, 11, 0, 7); mm.fill(); mm.stroke();
-    mm.fillStyle = '#fff'; mm.font = '900 12px Arial'; mm.textAlign = 'center'; mm.fillText(txt, mx, my + 4); };
+  // ring highway
+  g.strokeStyle = '#4a5058'; g.lineWidth = Math.max(3, 15 * scale);
+  g.beginPath();
+  let [rx, ry] = toMap(-356, -292); g.moveTo(rx, ry);
+  [rx, ry] = toMap(-356, 292); g.lineTo(rx, ry);
+  let [cx1, cy1] = toMap(-356, 356), [ex, ey] = toMap(-292, 356);
+  g.quadraticCurveTo(cx1, cy1, ex, ey);
+  [ex, ey] = toMap(150, 356); g.lineTo(ex, ey);
+  g.moveTo(...toMap(-356, -292));
+  [cx1, cy1] = toMap(-356, -356); [ex, ey] = toMap(-292, -356);
+  g.quadraticCurveTo(cx1, cy1, ex, ey);
+  [ex, ey] = toMap(150, -356); g.lineTo(ex, ey);
+  g.stroke();
+}
+function drawBlips(g, S, toMap, clampEdge) {
+  const dot = (x, z, r, fill) => { let [mx, my] = toMap(x, z);
+    if (clampEdge) { mx = clamp(mx, 14, S - 14); my = clamp(my, 14, S - 14); }
+    else if (mx < -12 || mx > S + 12 || my < -12 || my > S + 12) return;
+    g.fillStyle = fill; g.beginPath(); g.arc(mx, my, r, 0, 7); g.fill(); };
+  const icon = (x, z, txt, bg, r = 11) => { let [mx, my] = toMap(x, z);
+    if (clampEdge) { mx = clamp(mx, 18, S - 18); my = clamp(my, 18, S - 18); }
+    else if (mx < -16 || mx > S + 16 || my < -16 || my > S + 16) return;
+    g.fillStyle = bg; g.strokeStyle = '#000'; g.lineWidth = 2;
+    g.beginPath(); g.arc(mx, my, r, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = '#fff'; g.font = `900 ${r}px Arial`; g.textAlign = 'center';
+    g.fillText(txt, mx, my + r * 0.38); };
+  // GPS route line under the blips
+  const route = gpsRoute();
+  if (route) {
+    g.strokeStyle = '#c86bff'; g.lineWidth = 5; g.lineJoin = 'round';
+    g.beginPath();
+    route.forEach(([x, z], i) => { const [mx, my] = toMap(x, z);
+      if (i === 0) g.moveTo(mx, my); else g.lineTo(mx, my); });
+    g.stroke();
+    icon(G.waypoint.x, G.waypoint.z, '⚑', '#7c2bd6', 12);
+  }
+  for (const pk of pickups) if (pk.active)
+    dot(pk.x, pk.z, 5, pk.kind === 'armor' ? '#3fa9ff' : '#2eff7a');
+  for (const car of cars) if (car.driver !== 'police' && !car.exploded) dot(car.pos.x, car.pos.z, 4, '#ffd23f');
+  for (const cop of police) {
+    if (!cop.active) continue;
+    if (Math.sin(G.elapsed * 6) > -0.3) dot(cop.pos.x, cop.pos.z, 6.5, '#3fa9ff');
+    if (cop.officer.mode === 'foot') dot(cop.officer.pos.x, cop.officer.pos.z, 5, '#ff3b30');
+  }
+  icon(GARAGE.x, GARAGE.z + 16, '🔧', '#0d6e6a');
   for (const h of HOUSES) if (!G.houses.includes(h.idx)) icon(h.door.x, h.door.z, '⌂', '#1d7a3a');
   for (const st of STORES) icon(st.door.x, st.door.z, '$', '#b8860b');
   icon(BANK.door.x, BANK.door.z, '🏦', '#8a6d1a');
   icon(DEALER.door.x, DEALER.door.z, '🏎', '#c2187a');
-  if (G.mission) { // mission blip (clamped to edge when far)
-    let [mx, my] = toMap(G.mission.target.x, G.mission.target.z);
-    mx = clamp(mx, 16, S - 16); my = clamp(my, 16, S - 16);
-    mm.fillStyle = '#ffd23f'; mm.strokeStyle = '#000'; mm.lineWidth = 2;
-    mm.beginPath(); mm.arc(mx, my, 10 + Math.sin(G.elapsed * 5) * 2, 0, 7); mm.fill(); mm.stroke();
-    mm.fillStyle = '#000'; mm.font = '900 13px Arial'; mm.textAlign = 'center'; mm.fillText('$', mx, my + 5);
-  }
+  if (G.mission) icon(G.mission.target.x, G.mission.target.z, '$', '#ffd23f', 12);
   for (const r of net.remotes.values()) dot(r.group.position.x, r.group.position.z, 6, '#ff4fa3');
-  // player arrow (audit fix: no extra PI rotation)
+  // player arrow
+  const [pxx, pyy] = toMap(player.pos.x, player.pos.z);
   const heading = player.inCar ? player.inCar.heading : player.heading;
-  mm.save(); mm.translate(S / 2, S / 2);
-  mm.rotate(Math.atan2(Math.sin(heading), -Math.cos(heading)));
-  mm.fillStyle = '#fff'; mm.strokeStyle = '#111'; mm.lineWidth = 2;
-  mm.beginPath(); mm.moveTo(0, -13); mm.lineTo(8, 10); mm.lineTo(0, 5); mm.lineTo(-8, 10); mm.closePath();
-  mm.fill(); mm.stroke(); mm.restore();
-  mm.fillStyle = '#fff'; mm.font = 'bold 22px Arial'; mm.textAlign = 'left'; mm.fillText('N', S / 2 - 7, 26);
+  g.save(); g.translate(pxx, pyy);
+  g.rotate(Math.atan2(Math.sin(heading), -Math.cos(heading)));
+  g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, -13); g.lineTo(8, 10); g.lineTo(0, 5); g.lineTo(-8, 10); g.closePath();
+  g.fill(); g.stroke(); g.restore();
 }
+function drawMinimap() {
+  const S = 356, view = player.inCar && Math.abs(player.inCar.speed) > 22 ? 300 : 225;
+  const scale = S / view, px = player.pos.x, pz = player.pos.z;
+  const toMap = (x, z) => [S / 2 + (x - px) * scale, S / 2 + (z - pz) * scale];
+  drawMapBase(mm, S, toMap, scale);
+  drawBlips(mm, S, toMap, true);
+  mm.fillStyle = '#fff'; mm.font = 'bold 22px Arial'; mm.textAlign = 'left';
+  mm.fillText('N', S / 2 - 7, 26);
+}
+function drawBigMap() {
+  if (!bm) return;
+  const S = bigMapEl.width;
+  const x0 = BOUND.minX - 12, x1 = 252, z0 = BOUND.minZ - 12, z1 = BOUND.maxZ + 12;
+  const scale = S / Math.max(x1 - x0, z1 - z0);
+  const ox = (S - (x1 - x0) * scale) / 2, oz = (S - (z1 - z0) * scale) / 2;
+  const toMap = (x, z) => [ox + (x - x0) * scale, oz + (z - z0) * scale];
+  bm.fillStyle = '#17352a'; bm.fillRect(0, 0, S, S);
+  drawMapBase(bm, S, toMap, scale);
+  drawBlips(bm, S, toMap, false);
+  bm.fillStyle = 'rgba(255,255,255,.92)'; bm.font = '900 17px Arial'; bm.textAlign = 'left';
+  const label = (txt, x, z) => { const [mx, my] = toMap(x, z); bm.fillText(txt, mx, my); };
+  label('HERON HILLS PARK', -300, -300); label('PALMETTO SUBURBS', -352, 8);
+  label('PORTSIDE INDUSTRIAL', -320, 320); label('DOWNTOWN', -72, 8);
+  label('VICE BAY BEACH', 158, -40);
+  bm.font = 'bold 20px Arial'; bm.fillText('N ↑', S - 52, 30);
+  bigMapEl._toWorld = (mx, my) => [x0 + (mx - ox) / scale, z0 + (my - oz) / scale];
+}
+if (bigMapEl) bigMapEl.addEventListener('pointerdown', e => {
+  const r = bigMapEl.getBoundingClientRect();
+  const mx = (e.clientX - r.left) * bigMapEl.width / r.width;
+  const my = (e.clientY - r.top) * bigMapEl.height / r.height;
+  if (!bigMapEl._toWorld) drawBigMap();
+  const [wx, wz] = bigMapEl._toWorld(mx, my);
+  if (e.button === 2) { G.waypoint = null; toast('Waypoint cleared', 1100); }
+  else {
+    G.waypoint = { x: clamp(wx, BOUND.minX, BOUND.maxX), z: clamp(wz, BOUND.minZ, BOUND.maxZ) };
+    toast(`⚑ Waypoint set · ${districtAt(G.waypoint.x, G.waypoint.z)} — follow the purple route`, 2000);
+    AudioSys.ding();
+  }
+  drawBigMap(); drawMinimap();
+});
 
 // ---------- main loop ----------
 const clock = new THREE.Clock();
@@ -3040,12 +4235,16 @@ function updateCulling() {
   }
   for (const car of cars) {
     const dx = car.pos.x - px, dz = car.pos.z - pz;
-    const near = dx * dx + dz * dz < 50625; // 225u
+    const near = dx * dx + dz * dz < 57600; // 240u
     car.group.visible = car === player.inCar || (car.driver === 'police' ? car.active && near : near);
+    if (car.officer && car.officer.mode !== 'car') {
+      const odx = car.officer.pos.x - px, odz = car.officer.pos.z - pz;
+      car.officer.group.visible = odx * odx + odz * odz < 40000; // 200u
+    }
   }
   for (const ped of peds) {
     const dx = ped.pos.x - px, dz = ped.pos.z - pz;
-    ped.group.visible = dx * dx + dz * dz < 30625; // 175u
+    ped.group.visible = dx * dx + dz * dz < 40000; // 200u
   }
 }
 function animate() {
@@ -3059,6 +4258,7 @@ function animate() {
 }
 function frame() {
   const rawDt = clock.getDelta();
+  if (pauseOpen) { renderer.render(scene, camera); return; } // pause map: world frozen
   const dt = Math.min(rawDt, 0.05); // clamp: tab-switch / hitch never teleports physics
   frameCount++;
   // FPS monitor + auto-quality: <45fps for 2s steps down (pixelRatio, then shadows),
@@ -3147,6 +4347,7 @@ function frame() {
   }
   if (G.started) {
     updateTraffic(dt); updatePeds(dt); updatePolice(dt); updateNet(dt); updateRobbery(dt);
+    updatePickups(dt); updateThrowables(dt); updateBandage(dt);
     if (mouseDown && curWeapon().auto && !player.inCar && !wheelOpen && !menuOpen) shoot();
     for (const car of cars) { // damaged cars smoke / burn (nearby only)
       if (car.exploded || car.health >= 45 || G.elapsed <= car.smokeAt) continue;
@@ -3164,6 +4365,20 @@ function frame() {
   if (cullTimer > 0.25) { cullTimer = 0; updateCulling(); }
   mmTimer += dt;
   if (mmTimer > 0.1) { drawMinimap(); mmTimer = 0; } // minimap at 10fps
+  { const d = districtAt(player.pos.x, player.pos.z);
+    if (d !== G.district) { const first = !G.district; G.district = d;
+      if (els.district) els.district.textContent = d;
+      if (!first && G.started) toast(`📍 ${d}`, 1600);
+      refreshHUD(true); } }
+  if (G.wanted > 0 && !G.mission && G.started && !G.dead) {
+    const txt = G.bust > 0.02 ? '⚠ Break away from the officer!'
+      : police.some(c2 => c2.active && c2.officer.mode === 'foot')
+        ? 'Lose the cops — break line of sight (blue blips = armor)'
+        : 'Lose the cops — open a gap or break line of sight';
+    if (els.objective.textContent !== txt) { els.objective.textContent = txt; }
+    els.objective.style.display = 'block';
+  } else if (!G.mission && els.objective.style.display === 'block' &&
+             els.objective.textContent.startsWith('Lose')) els.objective.style.display = 'none';
   if (hudDirty) refreshHUD();
   hudTimer += dt;
   if (hudTimer > 0.5) { refreshHUD(true); hudTimer = 0; }
@@ -3177,7 +4392,7 @@ camera.position.set(player.pos.x, 4.3, player.pos.z - 7.2);
 applyQuality(); refreshHUD(true); drawMinimap(); updateCulling();
 updateSky(true); updateCamera(1); renderer.render(scene, camera); // bright city behind title
 window.__gtaReady = true;
-window.__gta = { renderer, scene, camera, G, player, cars, peds }; // perf/debug hook (renderer.info)
+window.__gta = { renderer, scene, camera, G, player, cars, peds, police, pickups, colliders, COP, WORLD, BOUND }; // perf/debug hook
 addEventListener('beforeunload', () => persist(true));
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(true); });
 animate();
