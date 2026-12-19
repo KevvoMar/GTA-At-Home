@@ -106,3 +106,23 @@ multiplayer, missions are marker-to-marker, one pistol only.
   `peds[]`, `police[]`, `player` state — circle-vs-AABB collision throughout.
 - Net protocol: JSON over WebSocket — `join` / `state` / `chat` up,
   `welcome` / `players` / `join` / `leave` / `chat` down (see `server/README.md`).
+
+## Update: cars, guns, property, robbery (2026-12-19)
+
+- **Cars**: sculpted extruded silhouettes (supercar / sport / muscle / SUV / truck / sedan),
+  clearcoat paint, detailed wheels, wings, vents, stripes. Supercars are faster (top ~148 mph).
+- **Vice Bay Motors dealership** (pink 🏎 minimap icon, oceanfront): press **F** at the marker,
+  buy cars ($3,500–$12,500); owned cars spawn on the lot free forever after.
+- **Houses** (green ⌂ icons): press **F** to buy ($3,200–$9,800). Owned home = heal + respawn point, saved.
+- **Robbery** ($ / 🏦 icons): press **F** at a store/bank marker, stay in the marker while the bar
+  fills. Stores pay ~$450–$1,100 (3★), the bank ~$1,800–$3,200 (5★). 150s cooldown per target.
+- **Weapon wheel**: hold **Tab**, move mouse, release to equip (or keys **1–5**):
+  fists, pistol, SMG (auto), rifle (auto), bat. Hold right mouse to aim, left click fires
+  (clicking also fires from the hip). Detailed gun model, slide rack, recoil, tracers, shell casings.
+  Shooting cars works: damage, **tires pop**, smoke → fire → **explosion**. Ammo at Vice Bay Customs (F, $60).
+- **Engine audio**: layered WebAudio roar (saw + detuned saw + sub + exhaust noise), RPM/gear
+  simulation, exhaust pops on decel. No audio files.
+- **City**: skyline across the bay, cable-stay causeway, billboards, named stores/bank/dealership.
+- **Day/night is automatic** (~6-minute full cycle): sun/moon, streetlights, headlights, glowing windows.
+- Honest ceiling: this is procedural Three.js in a browser — stylized-realistic, not GTA 6 photoreal.
+  No licensed car/gun models; everything is code-built. Multiplayer still needs the `server/` hosted.

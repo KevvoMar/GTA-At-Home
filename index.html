@@ -51,6 +51,20 @@
   .tbtn{position:absolute;width:64px;height:64px;border-radius:50%;background:rgba(0,0,0,.5);border:2px solid rgba(255,255,255,.65);color:#fff;font-weight:900;font-size:15px;pointer-events:auto}
   #btnE{right:24px;bottom:210px;background:rgba(255,79,163,.65)} #btnBrake{right:102px;bottom:150px} #btnGas{right:24px;bottom:120px;background:rgba(46,204,113,.6)}
   #btnPhone{right:102px;bottom:238px;width:52px;height:52px}
+  #wheel{position:absolute;left:50%;top:50%;width:min(520px,86vw);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(10,16,24,.92) 0 24%,rgba(20,28,38,.78) 25% 68%,rgba(10,16,24,.55) 69%);border:3px solid rgba(255,255,255,.55);display:none;box-shadow:0 20px 60px rgba(0,0,0,.65)}
+  #wheel .slot{position:absolute;left:50%;top:50%;width:31%;text-align:center;transform-origin:center;font-weight:900;text-shadow:0 2px 6px #000;color:#dfe9f2}
+  #wheel .slot b{display:block;font-size:clamp(15px,3vw,24px);letter-spacing:1px}
+  #wheel .slot small{font-size:13px;color:#ffe9a8}
+  #wheel .slot.sel{color:#fff;filter:drop-shadow(0 0 10px #ff4fa3)}
+  #wheel .slot.sel b{color:#ff7ac0}
+  #wheelCenter{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;font-weight:900;font-size:20px}
+  #menu{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,92vw);max-height:86vh;overflow:auto;background:rgba(6,14,24,.96);border:2px solid #7de8ff;border-radius:20px;padding:18px;pointer-events:auto;display:none;box-shadow:0 20px 60px rgba(0,0,0,.7)}
+  #menu h3{margin:0 0 4px;font-size:26px;letter-spacing:2px;color:#7de8ff}
+  #menu p{margin:0 0 12px;opacity:.92}
+  #menu button{display:flex;justify-content:space-between;gap:12px;width:100%;margin:8px 0;padding:13px 14px;border:0;border-radius:13px;background:#173a56;color:#fff;font-weight:800;font-size:15px;cursor:pointer;text-align:left}
+  #menu button:hover{background:#ff4fa3} #menu button:disabled{opacity:.45;cursor:not-allowed}
+  #robWrap{position:absolute;left:50%;top:56%;transform:translateX(-50%);width:300px;display:none;text-align:center;font-weight:900;letter-spacing:2px;text-shadow:0 2px 6px #000}
+  #robBar{height:13px;background:rgba(0,0,0,.65);border:2px solid #fff;border-radius:8px;overflow:hidden}#robFill{height:100%;width:0;background:#ffd23f}
   @media(max-width:700px){#hint{display:none}#minimapWrap{width:122px;height:122px;bottom:12px;left:12px}#money{font-size:21px}#healthbar{width:130px}#phone{top:150px;width:205px}#qualityBtn{top:150px}}
 </style>
 <script type="importmap">
@@ -64,14 +78,14 @@
   <button id="qualityBtn">QUALITY: HIGH</button>
   <div id="stats"><div id="stars"></div><div id="money">$1,250</div><div id="healthbar"><div id="healthfill"></div></div><div id="clock">VICE BAY · 17:42</div><div id="weapon">PISTOL · 12 / 48</div></div>
   <div id="objective"></div><div id="toast"></div><div id="crosshair">+</div>
-  <div id="bustWrap">BUSTED IN…<div id="bustBar"><div id="bustFill"></div></div></div>
+  <div id="wheel"></div><div id="menu"></div><div id="robWrap">ROBBING… STAY IN THE MARKER<div id="robBar"><div id="robFill"></div></div></div><div id="bustWrap">BUSTED IN…<div id="bustBar"><div id="bustFill"></div></div></div>
   <div id="phone"><h3>📱 JOBS</h3><p id="phoneInfo">Pick a job. Follow the gold marker.</p>
     <button data-job="taxi">🚕 Taxi fare</button><button data-job="delivery">📦 Delivery run</button>
     <button data-job="race">🏁 Checkpoint race</button><button data-job="cancel">✕ Cancel job</button></div>
   <div id="minimapWrap"><canvas id="minimap" width="356" height="356"></canvas></div>
   <div id="speedo"><div id="speed">0</div><small>MPH</small></div>
   <div id="prompt">Press E to enter car</div>
-  <div id="hint">WASD move/drive · E car · M jobs · Right-drag camera · Hold right + click shoot · H horn · T day/night</div>
+  <div id="hint">WASD move/drive · E car · Tab weapon wheel · Hold right + click shoot · F interact/rob/buy · M jobs · H horn</div>
   <div id="touch"><div id="joy"><div id="joyKnob"></div></div>
     <button class="tbtn" id="btnE">E</button><button class="tbtn" id="btnGas">GAS</button>
     <button class="tbtn" id="btnBrake">BRK</button><button class="tbtn" id="btnPhone">JOB</button></div>
@@ -82,7 +96,7 @@
   <p>Drive, work jobs, dodge the cops. Traffic, pedestrians, wanted stars, missions, a garage — the whole city is live.</p>
   <p class="keys"><b>WASD</b> move/drive · <b>Shift</b> sprint · <b>E</b> enter/exit car · <b>Space</b> handbrake<br>
   <b>Left/right-drag</b> camera · <b>Scroll</b> zoom · <b>M</b> job phone · <b>F</b> garage/repair<br>
-  <b>Hold right mouse + left click</b> shoot · <b>R</b> reload · <b>H</b> horn · <b>T</b> time · <b>O</b> quality · <b>Enter</b> chat (multiplayer)</p>
+  <b>Hold Tab</b> weapon wheel · <b>Hold right mouse + left click</b> shoot · <b>R</b> reload · <b>F</b> buy / rob / garage<br>Buy houses + supercars, rob stores + the bank (follow map icons) · <b>H</b> horn · <b>O</b> quality · <b>Enter</b> chat (multiplayer)</p>
   <div id="play">▶ CLICK TO PLAY</div>
 </div></div>
 <script type="module" src="js/main.js"></script>
