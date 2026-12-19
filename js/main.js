@@ -2217,6 +2217,19 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (!G.started || G.dead) return;
+  const phoneOpen = els.phone.style.display === 'block';
+  if (pauseOpen) { // paused: only P/N/Esc and Tab-tap (map toggle) do anything
+    if (e.code === 'KeyP' || e.code === 'KeyN' || e.code === 'Escape') togglePause();
+    else if (e.code === 'Tab') { e.preventDefault(); tabDownAt = performance.now(); clearTimeout(tabTimer); }
+    return;
+  }
+  if (menuOpen || wheelOpen || phoneOpen) { // menus own the keyboard until closed
+    if (e.code === 'Escape') { closeMenu(); closeWheel(false); togglePhone(false); }
+    else if (e.code === 'KeyF' && menuOpen) closeMenu();
+    else if (e.code === 'KeyM' && phoneOpen) togglePhone(false);
+    else if (e.code === 'Backquote' && menuOpen) closeMenu();
+    return;
+  }
   if (e.code === 'KeyE') {
     const spot = player.inCar ? null : nearestProperty();
     if (!player.inCar && (insideTarget() || spot?.type === 'store' || spot?.type === 'bank')) interact();
@@ -2224,7 +2237,6 @@ addEventListener('keydown', e => {
   }
   if (e.code === 'KeyM') togglePhone();
   if (e.code === 'KeyP' || e.code === 'KeyN') { togglePause(); return; }
-  if (pauseOpen && e.code !== 'Escape') return; // paused: only P/N/Esc do anything
   if (e.code === 'KeyF') interact();
   if (e.code === 'KeyH') { if (player.inCar) AudioSys.horn(); else openEmoteMenu(); } // horn in car, emotes on foot
   if (e.code === 'KeyC' && !player.inCar) { player.crouching = !player.crouching;
@@ -2246,11 +2258,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Backquote') { e.preventDefault(); openSpawnMenu(); } // sandbox menu (~)
   if (e.code === 'F2') { e.preventDefault(); fpsShown = !fpsShown;
     els.fps.style.display = fpsShown ? 'block' : 'none'; }
-  if (e.code === 'Escape') {
-    if (pauseOpen) togglePause(false);
-    else if (menuOpen || wheelOpen || els.phone.style.display === 'block') { closeMenu(); closeWheel(false); togglePhone(false); }
-    else togglePause(true); // Esc = pause map (when the browser delivers the key)
-  }
+  if (e.code === 'Escape') togglePause(true); // Esc = pause map (when the browser delivers the key)
   if (['Digit1','Digit2','Digit3','Digit4','Digit5'].includes(e.code)) { G.weapon = +e.code.slice(-1) - 1; equipWeaponVisual(); refreshHUD(); persist(); toast(`${curWeapon().icon} ${curWeapon().name}`, 900); }
   if (e.code === 'KeyO') cycleQuality();
   if (e.code === 'Enter') openChat();
@@ -2260,8 +2268,11 @@ addEventListener('keyup', e => {
   keys[e.code] = false;
   if (e.code === 'Tab') {
     clearTimeout(tabTimer);
+    const tapMs = tabDownAt ? performance.now() - tabDownAt : 9999;
+    tabDownAt = 0;
     if (wheelOpen) closeWheel(true);
-    else if (performance.now() - tabDownAt < 280 && G.started && !G.dead) togglePause(); // tap = map
+    else if (tapMs < 280 && G.started && !G.dead && !menuOpen &&
+             els.phone.style.display !== 'block') togglePause(); // tap = map (open or close)
   }
   if (e.code === 'KeyQ') releaseThrowable();
 });
@@ -2348,9 +2359,9 @@ const QUALITY_LEVELS = [ // pixelRatio cap + shadow map size
 ];
 function applyQuality() {
   const q = QUALITY_LEVELS[G.quality];
-  const prFactor = [1, 0.83, 0.67, 0.67][autoStage]; // auto-quality steps pixelRatio first...
+  const prFactor = [1, 0.83, 0.67, 0.5][autoStage]; // auto-quality steps pixelRatio only...
   renderer.setPixelRatio(clamp(Math.min(devicePixelRatio, q.pr) * prFactor, 0.7, 1.5));
-  sun.castShadow = q.shadow > 0 && autoStage < 3;     // ...then shadows (castShadow toggle
+  sun.castShadow = q.shadow > 0; // manual quality only: auto-toggling this recompiles every shader
   if (q.shadow > 0 && sun.shadow.mapSize.x !== q.shadow) { // needs no material recompile,
     sun.shadow.mapSize.set(q.shadow, q.shadow);            // unlike shadowMap.enabled)
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -2569,7 +2580,8 @@ function releaseThrowable() {
   const kind = throwState.aiming;
   throwState.aiming = null;
   for (const d of arcDots) d.visible = false;
-  if (!kind || G.dead || player.inCar) return;
+  if (!kind || G.dead || player.inCar || pauseOpen || menuOpen || wheelOpen ||
+      els.phone.style.display === 'block') return; // cancelled, not thrown
   G.throwables[kind]--;
   const mesh = kind === 'grenade'
     ? new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), mat(0x2e4a2e, 0.6, 0.4))
@@ -2667,7 +2679,7 @@ function enterCar() {
     setTimeout(() => { if (traffic.length < 15) spawnTraffic(); }, 4000);
   } else if (car.driver === 'police') { commitCrime(3, 'Stole a police car'); car.active = false; car.driver = null; }
   else if (!car.stolen && car !== cars[0]) { car.stolen = true; if (policeNear(55)) commitCrime(1, 'Vehicle theft'); }
-  player.inCar = car; player.velX = player.velZ = 0;
+  player.inCar = car; player.velX = player.velZ = 0; jumpQueued = false;
   player.group.visible = false; aiming = false; aimBlend = 0;
   driveThrottle = driveSteer = 0;
   setCamYaw(car.heading + Math.PI, 0.34); camDistT = Math.max(camDistT, 13);
@@ -2691,6 +2703,7 @@ function isNight() { const h = G.minutes / 60; return h < 6.2 || h > 19.2; }
 function updateOnFoot(dt) {
   // vault / ragdoll-lite take over movement briefly
   if (player.vault) {
+    jumpQueued = false;
     const v = player.vault; v.t += dt;
     const t = Math.min(1, v.t / v.dur);
     player.pos.x = lerp(v.fromX, v.toX, t);
@@ -2704,6 +2717,7 @@ function updateOnFoot(dt) {
     return;
   }
   if (player.ragdollT > 0) {
+    jumpQueued = false;
     player.ragdollT -= dt;
     player.velX *= Math.exp(-dt * 3.2); player.velZ *= Math.exp(-dt * 3.2);
     player.pos.x += player.velX * dt; player.pos.z += player.velZ * dt;
@@ -3291,7 +3305,7 @@ function updatePolice(dt) {
       cop.speed = Math.min(cop.speed, 2.5); // never run the player over at low stars
   });
   // ---- bust: only stopped, on foot, next to an officer (not a moving car) ----
-  const officerClose = police.some(c2 => c2.active && c2.officer.mode === 'foot' &&
+  const officerClose = police.some(c2 => c2.active && c2.officer.mode === 'foot' && !c2.officer.down &&
     c2.officer.pos.distanceTo(player.pos) < 4.6);
   if (G.wanted > 0 && officerClose && playerSpeed < 1.6 && !G.dead && !G.inside) {
     G.bust += dt / 2.8;
@@ -3329,8 +3343,8 @@ function updatePolice(dt) {
 // ---------- interact: houses / dealership / robbery / garage ----------
 const menuEl = $('menu');
 let menuOpen = false;
-function closeMenu() { menuOpen = false; menuEl.style.display = 'none'; }
-function openMenu(html) { menuOpen = true; menuEl.innerHTML = html; menuEl.style.display = 'block'; exitPointerLock(); }
+function closeMenu() { if (!menuOpen) return; menuOpen = false; menuEl.style.display = 'none'; tryPointerLock(); }
+function openMenu(html) { menuOpen = true; menuEl.innerHTML = html; menuEl.style.display = 'block'; clearKeys(); exitPointerLock(); }
 const DEALER_CARS = [
   { kind: 'sport', name: 'Vortex Coupe', price: 3500, color: 0x19b8d6 },
   { kind: 'muscle', name: 'Bayline Muscle', price: 4200, color: 0x14181d },
@@ -3486,6 +3500,7 @@ function updateRobbery(dt) {
 }
 function interact() {
   if (menuOpen) { closeMenu(); return; }
+  if (player.inCar) { useGarage(); return; }
   const inside = insideTarget();
   if (inside) {
     const nearDoor = player.pos.x < inside.insideRect.minX + 2.6 && Math.abs(player.pos.z - inside.z) < 2.8 && Math.sin(player.heading) < -0.35;
@@ -3515,9 +3530,11 @@ for (const h of HOUSES) if (G.houses.includes(h.idx)) h.marker.visible = false;
 
 // ---------- missions / phone / garage ----------
 function togglePhone(force) {
-  const show = force ?? els.phone.style.display !== 'block';
+  const was = els.phone.style.display === 'block';
+  const show = force ?? !was;
   els.phone.style.display = show ? 'block' : 'none';
-  if (show) exitPointerLock();
+  if (show) { clearKeys(); exitPointerLock(); }
+  else if (was) tryPointerLock();
 }
 els.phone.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
   const job = b.dataset.job;
@@ -3854,7 +3871,7 @@ function renderWheel() {
       <b>${w.icon} ${w.name}</b><small>${ammo}</small></div>`;
   }).join('') + `<div id="wheelCenter">${WEAPONS[wheelSel].icon}<br>${WEAPONS[wheelSel].name}</div>`;
 }
-function openWheel() { wheelOpen = true; wheelSel = G.weapon; renderWheel(); wheelEl.style.display = 'block'; exitPointerLock(); }
+function openWheel() { wheelOpen = true; wheelSel = G.weapon; renderWheel(); wheelEl.style.display = 'block'; clearKeys(); exitPointerLock(); }
 function closeWheel(equip = true) {
   if (!wheelOpen) return;
   wheelOpen = false; wheelEl.style.display = 'none';
@@ -3862,6 +3879,7 @@ function closeWheel(equip = true) {
     G.weapon = wheelSel; equipWeaponVisual(); refreshHUD(); persist();
     toast(`${curWeapon().icon} ${curWeapon().name}`, 900); AudioSys.beep(760, 0.07, 'square', 0.1);
   }
+  tryPointerLock(); // release-Tab should hand the mouse straight back
 }
 addEventListener('pointermove', e => {
   if (!wheelOpen) return;
@@ -3893,8 +3911,8 @@ chatInputEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') {
     const text = chatInputEl.value.trim();
     if (text && net.ws?.readyState === 1) net.ws.send(JSON.stringify({ type: 'chat', text }));
-    chatInputEl.value = ''; chatInputEl.style.display = 'none'; chatInputEl.blur();
-  } else if (e.key === 'Escape') { chatInputEl.style.display = 'none'; chatInputEl.blur(); }
+    chatInputEl.value = ''; chatInputEl.style.display = 'none'; chatInputEl.blur(); tryPointerLock();
+  } else if (e.key === 'Escape') { chatInputEl.style.display = 'none'; chatInputEl.blur(); tryPointerLock(); }
 });
 function nameSprite(name, color) {
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 56;
