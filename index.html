@@ -34,6 +34,9 @@
   #chatLog div{background:rgba(0,0,0,.35);padding:3px 8px;border-radius:6px;margin-bottom:4px;width:fit-content;max-width:100%}
   #chatInput{pointer-events:auto;width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid #7de8ff;background:rgba(0,0,0,.7);color:#fff;display:none}
   #netStatus{font-size:12px;opacity:.85;margin-top:4px}
+  #fps{position:absolute;left:16px;top:252px;font-size:12px;font-weight:800;color:#bfe9ff;background:rgba(0,0,0,.45);padding:3px 9px;border-radius:999px;text-shadow:0 1px 3px #000}
+  #hitmarker{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(45deg);font-size:30px;font-weight:300;color:#fff;opacity:0;text-shadow:0 0 5px #000;pointer-events:none}
+  #crosshair{transition:transform .06s}
   #qualityBtn{position:absolute;left:16px;top:210px;pointer-events:auto;background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.6);border-radius:999px;padding:7px 12px;font-weight:800;cursor:pointer}
   #overlay{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(5,20,38,.05),rgba(5,10,20,.45));cursor:pointer}
   #card{text-align:center;padding:30px 42px;background:rgba(4,18,32,.72);border:1px solid rgba(255,255,255,.35);border-radius:22px;box-shadow:0 20px 60px rgba(0,0,0,.5);max-width:min(720px,92vw);max-height:92vh;overflow:auto}
@@ -75,9 +78,9 @@
 <div id="game"></div>
 <div id="hud">
   <div id="chatBox"><div id="chatLog"></div><input id="chatInput" maxlength="120" placeholder="Chat… Enter to send, Esc to close"><div id="netStatus"></div></div>
-  <button id="qualityBtn">QUALITY: HIGH</button>
+  <button id="qualityBtn">QUALITY: HIGH</button><div id="fps">-- FPS</div>
   <div id="stats"><div id="stars"></div><div id="money">$2,500</div><div id="healthbar"><div id="healthfill"></div></div><div id="clock">VICE BAY · 10:00</div><div id="weapon">PISTOL · 12 / 60</div></div>
-  <div id="objective"></div><div id="toast"></div><div id="crosshair">+</div>
+  <div id="objective"></div><div id="toast"></div><div id="crosshair">+</div><div id="hitmarker">+</div>
   <div id="wheel"></div><div id="menu"></div><div id="robWrap">ROBBING… STAY IN THE MARKER<div id="robBar"><div id="robFill"></div></div></div><div id="bustWrap">BUSTED IN…<div id="bustBar"><div id="bustFill"></div></div></div>
   <div id="phone"><h3>📱 JOBS</h3><p id="phoneInfo">Pick a job. Follow the gold marker.</p>
     <button data-job="taxi">🚕 Taxi fare</button><button data-job="delivery">📦 Delivery run</button>
@@ -85,7 +88,7 @@
   <div id="minimapWrap"><canvas id="minimap" width="356" height="356"></canvas></div>
   <div id="speedo"><div id="speed">0</div><small>MPH</small></div>
   <div id="prompt">Press E to enter car</div>
-  <div id="hint">WASD move/drive · E car · Tab weapon wheel · Hold right + click shoot · F interact/rob/buy · M jobs · H horn</div>
+  <div id="hint">Click = capture mouse · WASD move/drive · E car · Hold right aim + left shoot · Space jump/handbrake · Tab weapons · F interact · M jobs</div>
   <div id="touch"><div id="joy"><div id="joyKnob"></div></div>
     <button class="tbtn" id="btnE">E</button><button class="tbtn" id="btnGas">GAS</button>
     <button class="tbtn" id="btnBrake">BRK</button><button class="tbtn" id="btnPhone">JOB</button></div>
@@ -94,9 +97,9 @@
 <div id="overlay"><div id="card">
   <h1>GTA AT HOME</h1><h2>VICE BAY · OPEN WORLD</h2>
   <p>Drive, work jobs, dodge the cops. Traffic, pedestrians, wanted stars, missions, a garage — the whole city is live.</p>
-  <p class="keys"><b>WASD</b> move/drive · <b>Shift</b> sprint · <b>E</b> enter/exit car · <b>Space</b> handbrake<br>
-  <b>Left/right-drag</b> camera · <b>Scroll</b> zoom · <b>M</b> job phone · <b>F</b> garage/repair<br>
-  <b>Hold Tab</b> weapon wheel · <b>Hold right mouse + left click</b> shoot · <b>R</b> reload · <b>F</b> buy / rob / garage<br>Buy houses + supercars, rob stores + the bank (follow map icons) · <b>H</b> horn · <b>O</b> quality · <b>Enter</b> chat (multiplayer)</p>
+  <p class="keys"><b>WASD</b> move/drive · <b>Shift</b> sprint · <b>E</b> enter/exit car · <b>Space</b> jump / handbrake<br>
+  <b>Mouse</b> camera (click captures it, <b>Esc</b> releases) · <b>Scroll</b> zoom · <b>M</b> job phone · <b>F</b> garage/repair<br>
+  <b>Hold Tab</b> weapon wheel · <b>Hold right mouse</b> aim over shoulder · <b>Left click</b> shoot · <b>R</b> reload · <b>F</b> buy / rob / garage<br>Buy houses + supercars, rob stores + the bank (follow map icons) · <b>H</b> horn · <b>O</b> quality · <b>`</b> FPS counter · <b>Enter</b> chat (multiplayer)</p>
     <p class="keys" style="opacity:.75">Multiplayer: add <b>?server=ws://host:port</b> to the URL (see README).</p>
   <button id="play" type="button">▶ CLICK TO PLAY</button>
 </div></div>

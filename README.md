@@ -15,18 +15,20 @@ Progress (money, ammo, jobs done, quality) saves in your browser (localStorage).
 | Input | Action |
 |---|---|
 | W A S D / Arrows | Move / drive (A = left, D = right) |
-| Shift | Sprint |
+| Shift | Sprint (slight FOV kick) |
 | E | Enter / exit car (traffic cars can be carjacked!) |
-| Space | Handbrake / drift |
-| Left- or right-drag mouse | Orbit camera (right-click menu is suppressed) |
+| Space | Jump on foot / handbrake-drift in car |
+| Mouse | Orbit camera — click captures the mouse (pointer lock), Esc releases; drag is the fallback if lock is unavailable |
 | Scroll | Camera zoom |
 | M | Job phone (taxi / delivery / race) |
 | F | At Vice Bay Customs: repair + respray $150 (in car) / buy ammo $60 (on foot) |
-| Hold right mouse + left click | Aim + shoot pistol |
+| Hold right mouse | Over-shoulder aim (strafe/backpedal speeds, tighter FOV) |
+| Left click | Shoot along the crosshair (hip fire is less accurate; spread blooms) |
 | R | Reload |
 | H | Horn |
 | T | Skip time 3 hours |
-| O / QUALITY button | Graphics quality High → Medium → Low |
+| O / QUALITY button | Graphics quality High → Medium → Low (auto-quality also steps down/up with FPS) |
+| ` (backquote) or F2 | Toggle FPS counter |
 | Enter | Chat (multiplayer only) |
 | Touch | Left joystick, GAS/BRK/E/JOB buttons, drag right side for camera |
 
@@ -96,8 +98,8 @@ command, output `.`.
   gunshot/pickups), quality toggle, day/night cycle ✅
 
 Honest limits: graphics are stylized-realistic (procedural textures, gradient
-sky, reflections) — not photoreal. No interiors, no shared NPCs in
-multiplayer, missions are marker-to-marker, one pistol only.
+sky, reflections) — not photoreal. No enterable interiors, no shared NPCs in
+multiplayer, missions are marker-to-marker.
 
 ## Architecture
 - Static site: `index.html` + `js/main.js` (Three.js pinned via importmap
@@ -126,3 +128,30 @@ multiplayer, missions are marker-to-marker, one pistol only.
 - **Day/night is automatic** (~6-minute full cycle): sun/moon, streetlights, headlights, glowing windows.
 - Honest ceiling: this is procedural Three.js in a browser — stylized-realistic, not GTA 6 photoreal.
   No licensed car/gun models; everything is code-built. Multiplayer still needs the `server/` hosted.
+
+## Update: feel + performance pass (2026-12-19, local — not yet pushed)
+
+- **Performance**: palms (~118 meshes each!) and road markings are now
+  InstancedMeshes; buildings/skyline use single materials instead of 6-material
+  boxes; one shared headlight spotlight replaces one per car (35); particle /
+  tracer / muzzle-flash pools (no per-shot allocation or light add/remove);
+  shared geometries/materials; distance culling for props/buildings/cars/peds;
+  far AI updates at a lower rate; minimap at 10fps; HUD/save writes throttled.
+  Scene graph went from ~21,400 meshes to ~4,200 (incl. pooled hidden meshes).
+- **Quality**: pixel ratio capped (High 1.5 / Medium 1.25 / Low 1), 1024px
+  shadow map in a tight 96-unit frustum that follows you. An FPS monitor
+  auto-steps quality down below 45fps and back up above 57fps; tiny FPS
+  counter top-left (toggle with ` or F2).
+- **Controls/aim**: pointer-lock mouse camera (click to capture, Esc to
+  release; menus/phone/weapon wheel/chat release it, click re-captures; drag
+  fallback). Hold right mouse for over-shoulder aim; shots land on the
+  crosshair, with recoil kick, spread bloom and a hitmarker (red on kill).
+- **Character**: elbow joints + two-handed gun grip (left hand supports),
+  low-ready carry, reload and weapon-switch animations, recoil recovery;
+  velocity-smoothed movement, turn-rate-limited heading, Space to jump.
+- **Driving**: speed-sensitive steering, smoothed throttle/steer inputs,
+  handbrake slip angle, spring-lag camera, speed FOV.
+- **City grid fix**: blocks were centred on road centres, putting building
+  corners in traffic lanes; blocks now sit between roads.
+- Honest ceiling unchanged: procedural Three.js, stylized-realistic, not
+  photoreal. Gun pose/camera feel still needs a real playtest to judge.
