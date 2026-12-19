@@ -1,27 +1,76 @@
-# GTA At Home — Phase 1 Prototype
+# GTA At Home — Vice Bay
 
-A browser open-world prototype: explore **Vice Bay**, an original Florida-inspired
-city district, on foot or behind the wheel. No install, no build step — just a link.
+A browser open-world game: explore **Vice Bay**, an original Florida-inspired
+city, on foot or behind the wheel. Traffic, pedestrians, police, jobs, a
+garage, day/night — and optional multiplayer. No install, no build step.
 
 > Original code and assets. Not affiliated with Rockstar Games / GTA.
 
-## Play
+## Play (single-player)
 
 Open the deployed link (GitHub Pages / Vercel) in Chrome, click **CLICK TO PLAY**.
+Progress (money, ammo, jobs done, quality) saves in your browser (localStorage).
 
 ### Controls
-| Input | On foot | Driving |
-|---|---|---|
-| W A S D / Arrows | Move (camera-relative) | Accelerate / steer / brake-reverse |
-| Shift | Sprint | — |
-| E | Enter nearby car | Exit car |
-| Space | — | Handbrake (drift) |
-| Mouse drag | Orbit camera | Orbit camera (settles behind car at speed) |
-| Scroll | Zoom | Zoom |
+| Input | Action |
+|---|---|
+| W A S D / Arrows | Move / drive (A = left, D = right) |
+| Shift | Sprint |
+| E | Enter / exit car (traffic cars can be carjacked!) |
+| Space | Handbrake / drift |
+| Left- or right-drag mouse | Orbit camera (right-click menu is suppressed) |
+| Scroll | Camera zoom |
+| M | Job phone (taxi / delivery / race) |
+| F | At Vice Bay Customs: repair + respray $150 (in car) / buy ammo $60 (on foot) |
+| Hold right mouse + left click | Aim + shoot pistol |
+| R | Reload |
+| H | Horn |
+| T | Skip time 3 hours |
+| O / QUALITY button | Graphics quality High → Medium → Low |
+| Enter | Chat (multiplayer only) |
+| Touch | Left joystick, GAS/BRK/E/JOB buttons, drag right side for camera |
 
-## Run locally
+### The city
+- **Wanted system:** carjacking, hitting pedestrians, reckless driving, shooting
+  and ramming police raise your stars. Police chase, ram, and bust you if you
+  stop near them. Lay low far away to cool down, or respray at the garage.
+  WASTED = hospital bill, BUSTED = fine.
+- **Jobs (M):** taxi fares, delivery runs, checkpoint races — follow the gold
+  marker / `$` minimap blip, beat the timer, get paid.
+- **Garage:** cyan marker in the southwest — repair, respray (cuts heat), ammo.
+- **Day/night cycle** with sunset, streetlights and headlights at night (T skips time).
+- Traffic drives the lanes and honks; pedestrians walk sidewalks and flee.
 
-ES modules + CDN imports need HTTP (not `file://`):
+## Multiplayer
+
+Multiplayer needs the included Node server running somewhere — GitHub Pages
+alone can't host it. The server serves the game *and* the WebSocket on one port.
+
+**Local / LAN (quickest):**
+```bash
+cd server
+npm install
+npm start
+# open http://localhost:8080/  (add ?mp to auto-connect, or use the link below)
+```
+Then open `http://localhost:8080/?mp` — or from another device on your Wi-Fi,
+`http://<your-PC-IP>:8080/?mp`. Everyone who opens it shares the city, with
+name labels and Enter-to-chat. Single-player link stays unaffected.
+
+**Hosted (Render / Railway / Fly.io):**
+1. Create a new **Web Service** from this repo.
+2. Root directory: `server` · Build command: `npm install` · Start command: `npm start`.
+3. The host sets `PORT` automatically; the server reads it.
+4. Share the game link as `https://<your-game>.github.io/GTA-At-Home/?server=wss://<your-service>.onrender.com`
+   (use `wss://` when the page is HTTPS), or just share the service URL itself
+   with `?mp` — it serves the game too.
+
+Notes: sync is position/heading/in-car at 10 Hz with client interpolation —
+great for cruising together. Traffic, peds, police and missions are still
+per-player (not shared) in this version; the server is a relay, not
+authoritative, so don't trust it for competitive play. Max 32 players/room.
+
+## Run locally (single-player)
 
 ```bash
 cd gta-at-home
@@ -29,40 +78,31 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-## Deploy
+## Deploy (single-player)
 
-**GitHub Pages:** repo → Settings → Pages → Source: *Deploy from a branch* →
-`main` / `/ (root)` → Save. The game appears at
-`https://<user>.github.io/GTA-At-Home/` within a minute or two.
+**GitHub Pages:** repo → Settings → Pages → *Deploy from a branch* →
+`main` / `/ (root)`. **Vercel:** import repo, framework *Other*, no build
+command, output `.`.
 
-**Vercel:** Import the repo, framework preset *Other*, no build command,
-output directory `.` — deploy.
+## What's implemented
+- **Phase 1:** city district, on-foot, driving, minimap ✅
+- **Phase 2:** traffic AI (lanes, turns, stopping, honking), pedestrians
+  (sidewalks, fleeing), police + wanted stars, bust/wasted, health/car damage ✅
+- **Phase 3:** real money, taxi/delivery/race jobs via phone menu, garage
+  repair/respray/ammo, pistol (aim/shoot/reload), minimap blips, localStorage save ✅
+- **Phase 4:** multiplayer client + `server/` WebSocket relay (positions,
+  name labels, chat) — needs the server hosted (above) ✅ scaffold
+- **Phase 5:** mobile touch controls, synthesized sound (engine/horn/siren/
+  gunshot/pickups), quality toggle, day/night cycle ✅
 
-## What's in Phase 1
-- City district: road grid with lane markings, sidewalks, varied buildings with
-  lit windows, palm trees, streetlights, beach + ocean edge, sun/shadows/fog
-- Third-person character with procedural walk/run animation, sprint, building collision
-- 16 parked cars in varied colors; enter/exit, arcade driving (speed-sensitive
-  steering, handbrake drift, body roll, spinning/steering wheels, headlights)
-- HUD: circular minimap (roads, beach, cars, player arrow), speedometer,
-  money/health placeholders, start overlay
+Honest limits: graphics are stylized-realistic (procedural textures, gradient
+sky, reflections) — not photoreal. No interiors, no shared NPCs in
+multiplayer, missions are marker-to-marker, one pistol only.
 
-## Roadmap
-1. **Phase 1 (this):** city, on-foot, driving, minimap ✅
-2. **Phase 2 — alive city:** traffic AI, pedestrians, police + wanted stars, car damage
-3. **Phase 3 — game loop:** money, missions/deliveries, garage, weapons, phone UI
-4. **Phase 4 — multiplayer:** shared city via WebSocket game server
-5. **Phase 5 — polish:** bigger map, interiors, sound, mobile controls
-
-## Architecture notes (for multiplayer later)
-- Static site: `index.html` + `js/main.js`, Three.js pinned via importmap CDN
-  (`three@0.160.0`). No bundler; add modules under `js/` as it grows.
-- World is data-driven: `roadCentres`, `colliders` (AABBs), `cars[]`, and a
-  `player` state object (`pos`, `heading`, `speed`, `inCar`) — these map
-  directly onto networked entities later.
-- Phase 4 plan: authoritative-ish WebSocket server (e.g. Colyseus on a small
-  Node host) ticking player/car transforms; clients send inputs, interpolate
-  remote entities. The single-player update functions (`updateOnFoot`,
-  `updateDriving`) are the seed of the shared simulation step.
-- Collision is circle-vs-AABB push-out — cheap and deterministic enough to
-  run identically on client (prediction) and server (validation).
+## Architecture
+- Static site: `index.html` + `js/main.js` (Three.js pinned via importmap
+  CDN), plus `server/server.js` (Node + `ws`) for multiplayer.
+- World data: `roadCentres`, `colliders` (AABBs), `cars[]`, `traffic[]`,
+  `peds[]`, `police[]`, `player` state — circle-vs-AABB collision throughout.
+- Net protocol: JSON over WebSocket — `join` / `state` / `chat` up,
+  `welcome` / `players` / `join` / `leave` / `chat` down (see `server/README.md`).

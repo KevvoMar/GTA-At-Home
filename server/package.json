@@ -1,0 +1,1 @@
+{"dependencies":{"ws":"^8.18.0"},"description":"Multiplayer WebSocket server + static file host for GTA At Home","engines":{"node":">=18"},"main":"server.js","name":"gta-at-home-server","private":true,"scripts":{"start":"node server.js"},"version":"0.1.0"}
