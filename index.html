@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>GTA At Home — Phase 1 Prototype</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0b1622;font-family:Arial,Helvetica,sans-serif;color:#fff}
+  #game{position:fixed;inset:0}
+  canvas.webgl{display:block}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+  #stats{position:absolute;top:14px;right:16px;text-align:right;text-shadow:0 2px 6px #000}
+  #money{font-size:28px;font-weight:800;color:#7dff8a;letter-spacing:1px}
+  #healthbar{width:190px;height:12px;background:rgba(0,0,0,.55);border:2px solid rgba(255,255,255,.75);border-radius:7px;margin:6px 0 0 auto;overflow:hidden}
+  #healthfill{height:100%;width:100%;background:linear-gradient(90deg,#ffcf3f,#ff7a3f)}
+  #clock{font-size:14px;opacity:.9;margin-top:5px}
+  #minimapWrap{position:absolute;left:16px;bottom:16px;width:178px;height:178px;border-radius:50%;overflow:hidden;border:3px solid rgba(255,255,255,.8);box-shadow:0 4px 18px rgba(0,0,0,.55);background:#123}
+  #minimap{width:100%;height:100%}
+  #speedo{position:absolute;right:22px;bottom:18px;text-align:right;text-shadow:0 2px 8px #000;display:none}
+  #speed{font-size:52px;font-weight:900;line-height:1}
+  #speedo small{font-size:15px;letter-spacing:3px;opacity:.9}
+  #hint{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:rgba(0,0,0,.48);padding:8px 14px;border-radius:999px;font-size:14px;white-space:nowrap}
+  #prompt{position:absolute;left:50%;top:58%;transform:translate(-50%,-50%);background:rgba(0,0,0,.62);border:1px solid rgba(255,255,255,.65);padding:9px 16px;border-radius:10px;font-size:18px;font-weight:700;display:none}
+  #overlay{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(5,20,38,.25),rgba(5,10,20,.72));cursor:pointer}
+  #card{text-align:center;padding:34px 46px;background:rgba(4,18,32,.68);border:1px solid rgba(255,255,255,.35);border-radius:22px;box-shadow:0 20px 60px rgba(0,0,0,.5);max-width:min(680px,90vw)}
+  #card h1{margin:0;font-size:clamp(42px,8vw,78px);letter-spacing:2px;font-style:italic;text-shadow:0 4px 0 #ff4fa3,0 8px 22px #000}
+  #card h2{margin:4px 0 16px;color:#7de8ff;letter-spacing:5px;font-size:clamp(13px,2.4vw,19px)}
+  #card p{line-height:1.55;color:#eef7ff}
+  #play{display:inline-block;margin-top:12px;background:#ff4fa3;color:#fff;font-weight:900;font-size:22px;padding:13px 42px;border-radius:999px;box-shadow:0 8px 24px rgba(255,79,163,.45)}
+  .keys{font-size:14px;opacity:.92}
+  @media(max-width:700px){#hint{display:none}#minimapWrap{width:128px;height:128px}#money{font-size:21px}#healthbar{width:130px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud">
+  <div id="stats"><div id="money">$1,250</div><div id="healthbar"><div id="healthfill"></div></div><div id="clock">VICE BAY · 17:42</div></div>
+  <div id="minimapWrap"><canvas id="minimap" width="356" height="356"></canvas></div>
+  <div id="speedo"><div id="speed">0</div><small>MPH</small></div>
+  <div id="prompt">Press E to enter car</div>
+  <div id="hint">WASD move · Shift sprint · Drag mouse camera · E enter/exit car · Space handbrake</div>
+</div>
+<div id="overlay"><div id="card">
+  <h1>GTA AT HOME</h1><h2>VICE BAY · PHASE 1</h2>
+  <p>Explore a sunny Florida-inspired city district on foot, steal—borrow—a parked car, and cruise the beach road.</p>
+  <p class="keys"><b>WASD</b> move/drive &nbsp; <b>Shift</b> sprint &nbsp; <b>E</b> enter/exit &nbsp; <b>Space</b> handbrake<br>Drag mouse to orbit camera · Scroll to zoom</p>
+  <div id="play">▶ CLICK TO PLAY</div>
+</div></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
